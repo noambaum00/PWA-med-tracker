@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f7f8f4">
+  <meta name="description" content="מעקב אישי ופשוט אחר תרופות, זמני נטילה והרגשה. הנתונים נשמרים במכשיר בלבד.">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css">
+  <title>מרווח — מעקב תרופות אישי</title>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#" aria-label="מרווח, לעמוד הראשי">
+      <span class="brand-mark" aria-hidden="true">✳</span>
+      <span>מרווח</span>
+    </a>
+    <button class="icon-button" id="install-button" type="button" aria-label="התקנת האפליקציה" hidden>⇩</button>
+  </header>
+
+  <main id="app" class="page-shell">
+    <section class="view active" id="view-home" aria-labelledby="home-title">
+      <div class="welcome">
+        <div>
+          <p class="eyebrow" id="today-label"></p>
+          <h1 id="home-title">יום בקצב שלך</h1>
+          <p class="subtle">מעקב עדין, בלי לחץ. הנתונים נשארים אצלך.</p>
+        </div>
+        <div class="day-progress" aria-label="התקדמות יומית">
+          <span id="progress-value">0/0</span>
+          <small>נלקחו היום</small>
+        </div>
+      </div>
+
+      <div class="notice-strip" id="safety-notice" hidden></div>
+      <div id="feedback-prompt" class="feedback-prompt" hidden></div>
+
+      <section class="section-block" aria-labelledby="packs-title">
+        <div class="section-heading">
+          <div><p class="eyebrow">בפעולה אחת</p><h2 id="packs-title">החבילות שלי</h2></div>
+          <button class="text-button" type="button" data-action="add-pack">＋ חבילה</button>
+        </div>
+        <div id="packs-list" class="pack-list"></div>
+      </section>
+
+      <section class="section-block" aria-labelledby="medicines-title">
+        <div class="section-heading">
+          <div><p class="eyebrow">המעקב שלך</p><h2 id="medicines-title">התרופות שלי</h2></div>
+          <button class="primary-button compact" type="button" data-action="add-med">＋ תרופה</button>
+        </div>
+        <div id="medicines-list" class="medicine-list"></div>
+      </section>
+
+      <section class="section-block" aria-labelledby="today-log-title">
+        <div class="section-heading">
+          <div><p class="eyebrow">מה כבר קרה</p><h2 id="today-log-title">היומן של היום</h2></div>
+          <button class="text-button" type="button" data-action="undo" id="undo-button" disabled>↶ ביטול</button>
+        </div>
+        <div id="today-log" class="log-list"></div>
+      </section>
+    </section>
+
+    <section class="view" id="view-history" aria-labelledby="history-title">
+      <div class="page-heading"><p class="eyebrow">תיעוד אישי</p><h1 id="history-title">יומן נטילות</h1><p class="subtle">כל הנטילות והמשובים, לפי סדר הזמן.</p></div>
+      <div id="history-list" class="log-list"></div>
+    </section>
+
+    <section class="view" id="view-stats" aria-labelledby="stats-title">
+      <div class="page-heading"><p class="eyebrow">מבט רחב</p><h1 id="stats-title">הסטטיסטיקה שלך</h1></div>
+      <div class="segmented" role="group" aria-label="תקופת הצגה">
+        <button type="button" class="selected" data-period="week">יומי · 7 ימים</button>
+        <button type="button" data-period="month">חודשי · 30 יום</button>
+      </div>
+      <section class="stat-card"><h2>נטילות לאורך זמן</h2><div id="intake-chart" class="chart" role="img"></div></section>
+      <section class="stat-card"><h2>שימוש לפי תרופה</h2><div id="medicine-stats" class="bar-list"></div></section>
+      <section class="stat-card"><h2>הרגשה אחרי נטילה</h2><div id="mood-stats" class="mood-summary"></div><div id="mood-chart" class="chart mood-chart" role="img"></div></section>
+    </section>
+
+    <section class="view" id="view-settings" aria-labelledby="settings-title">
+      <div class="page-heading"><p class="eyebrow">בשליטה שלך</p><h1 id="settings-title">הגדרות</h1><p class="subtle">העדפות האפליקציה נשמרות במכשיר.</p></div>
+      <section class="settings-card">
+        <h2>איך לפנות אליי?</h2>
+        <p class="subtle">אפשר לבחור ניסוח בלשון נקבה, זכר או ניסוח ניטרלי.</p>
+        <div class="segmented language-options" role="group" aria-label="סגנון פנייה">
+          <button type="button" data-gender="feminine">נקבה</button>
+          <button type="button" data-gender="masculine">זכר</button>
+          <button type="button" data-gender="neutral">ניטרלי</button>
+        </div>
+      </section>
+      <section class="settings-card">
+        <div class="settings-row"><div><h2>תזכורות והתראות</h2><p class="subtle">התראות פועלות כשהאפליקציה פתוחה. לתזמון ברקע נדרשת תמיכת המכשיר.</p></div><button class="secondary-button" type="button" data-action="notifications">הפעלת התראות</button></div>
+      </section>
+      <section class="settings-card">
+        <h2>כללי בטיחות לפי קטגוריה</h2>
+        <p class="subtle">כלל אחד חל על כל התרופות בקטגוריה: המתנה מינימלית בין נטילות ומכסת נטילות ליום.</p>
+        <div id="category-rules" class="category-rules"></div>
+      </section>
+      <section class="settings-card">
+        <h2>הנתונים שלך</h2>
+        <p class="subtle">המידע נשמר מקומית בלבד. אפשר לייצא גיבוי או לייבא גיבוי קודם.</p>
+        <div class="settings-actions"><button class="secondary-button" type="button" data-action="export">ייצוא גיבוי</button><button class="secondary-button" type="button" data-action="import">ייבוא גיבוי</button><input id="import-file" type="file" accept="application/json" hidden></div>
+      </section>
+      <p class="disclaimer">הכלי נועד לתיעוד בלבד ואינו מחליף ייעוץ רפואי. יש לפעול לפי הוראות הרופא/ה והעלון לצרכן.</p>
+    </section>
+  </main>
+
+  <nav class="bottom-nav" aria-label="ניווט ראשי">
+    <button class="nav-item active" type="button" data-view="home"><span aria-hidden="true">⌂</span><small>היום</small></button>
+    <button class="nav-item" type="button" data-view="history"><span aria-hidden="true">▤</span><small>יומן</small></button>
+    <button class="nav-item" type="button" data-view="stats"><span aria-hidden="true">▥</span><small>נתונים</small></button>
+    <button class="nav-item" type="button" data-view="settings"><span aria-hidden="true">⚙</span><small>הגדרות</small></button>
+  </nav>
+
+  <dialog id="modal" class="modal"><div id="modal-content"></div></dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="./app.js" defer></script>
+</body>
+</html>

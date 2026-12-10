@@ -1,0 +1,15 @@
+{
+  "name": "מרווח — מעקב תרופות אישי",
+  "short_name": "מרווח",
+  "description": "מעקב מקומי, פשוט ואישי אחר נטילת תרופות והרגשה.",
+  "lang": "he",
+  "dir": "rtl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f7f8f4",
+  "theme_color": "#f7f8f4",
+  "icons": [
+    { "src": "./icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
