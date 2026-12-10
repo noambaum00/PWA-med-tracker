@@ -1,0 +1,8 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical" android:padding="8dp" android:layoutDirection="rtl" android:background="#E8F2EC">
+    <TextView android:id="@+id/timer_name" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textColor="#24604B" android:textStyle="bold" android:textSize="15sp" android:maxLines="1" android:ellipsize="end" />
+    <Chronometer android:id="@+id/timer_clock" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textColor="#20332C" android:textStyle="bold" android:textSize="26sp" android:gravity="right" />
+</LinearLayout>

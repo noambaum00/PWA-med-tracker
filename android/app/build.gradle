@@ -1,0 +1,34 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'app.merhav.tracker'
+    compileSdk 33
+
+    defaultConfig {
+        applicationId 'app.merhav.tracker'
+        minSdk 26
+        targetSdk 33
+        versionCode 1
+        versionName '1.0'
+    }
+
+    dependencies {
+        testImplementation 'junit:junit:4.13.2'
+        testImplementation 'org.json:json:20231013'
+        testImplementation 'org.robolectric:robolectric:4.10.3'
+    }
+
+    sourceSets {
+        main.assets.srcDirs = ["$buildDir/generated/web"]
+    }
+}
+
+tasks.register('copyWebAssets', Copy) {
+    from('../..') {
+        include 'index.html', 'style.css', 'inventory.js', 'app.js', 'manifest.json', 'icon.svg', 'icon-192.png', 'icon-512.png'
+    }
+    into "$buildDir/generated/web"
+}
+tasks.named('preBuild').configure { dependsOn 'copyWebAssets' }

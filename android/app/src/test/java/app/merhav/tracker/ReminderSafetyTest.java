@@ -1,0 +1,50 @@
+package app.merhav.tracker;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.Test;
+import java.util.ArrayList;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+public class ReminderSafetyTest {
+    private static JSONObject medicine(String id, String category) throws Exception {
+        return new JSONObject().put("id", id).put("category", category);
+    }
+
+    private static JSONObject state(JSONObject a, JSONObject b, double hours, int max) throws Exception {
+        return new JSONObject().put("medicines", new JSONArray().put(a).put(b))
+                .put("events", new JSONArray())
+                .put("categoryRules", new JSONObject().put("pain", new JSONObject().put("minHours", hours).put("maxPerDay", max)));
+    }
+
+    private static ArrayList<JSONObject> selected(JSONObject... medicines) {
+        ArrayList<JSONObject> result = new ArrayList<>();
+        for (JSONObject medicine : medicines) result.add(medicine);
+        return result;
+    }
+
+    @Test public void anotherMedicineInCategoryBlocksMinimumInterval() throws Exception {
+        long now = System.currentTimeMillis();
+        JSONObject a = medicine("a", "pain");
+        JSONObject b = medicine("b", "pain");
+        JSONObject state = state(a, b, 4, 0);
+        state.getJSONArray("events").put(new JSONObject().put("medId", "a").put("time", now - 60_000));
+        assertFalse(ReminderReceiver.safe(state, selected(b), now));
+        assertTrue(ReminderReceiver.safe(state, selected(b), now + 5 * 3600000L));
+    }
+
+    @Test public void packageCannotExceedSharedMaximum() throws Exception {
+        JSONObject a = medicine("a", "pain");
+        JSONObject b = medicine("b", "pain");
+        JSONObject state = state(a, b, 0, 1);
+        assertFalse(ReminderReceiver.safe(state, selected(a, b), System.currentTimeMillis()));
+        assertTrue(ReminderReceiver.safe(state, selected(a), System.currentTimeMillis()));
+    }
+
+    @Test public void packageCannotBypassSharedInterval() throws Exception {
+        JSONObject a = medicine("a", "pain");
+        JSONObject b = medicine("b", "pain");
+        assertFalse(ReminderReceiver.safe(state(a, b, 1, 0), selected(a, b), System.currentTimeMillis()));
+    }
+}

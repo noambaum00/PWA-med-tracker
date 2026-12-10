@@ -2,3 +2,6 @@
 Thumbs.db
 desktop.ini
 .vscode/
+android/.gradle/
+android/**/build/
+android/local.properties

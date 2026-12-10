@@ -7,7 +7,7 @@
   <meta name="description" content="מעקב אישי ופשוט אחר תרופות, זמני נטילה והרגשה. הנתונים נשמרים במכשיר בלבד.">
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=4">
+  <link rel="stylesheet" href="./style.css?v=10">
   <title>מרווח — מעקב תרופות אישי</title>
 </head>
 <body>
@@ -29,9 +29,10 @@
         </div>
         <div class="day-progress" aria-label="התקדמות יומית">
           <span id="progress-value">0/0</span>
-          <small>נלקחו היום</small>
+          <small>נטילות חובה</small>
         </div>
       </div>
+      <div id="category-progress" class="category-progress"></div>
 
       <div class="notice-strip" id="safety-notice" hidden></div>
       <div id="feedback-prompt" class="feedback-prompt" hidden></div>
@@ -49,13 +50,13 @@
           <div><p class="eyebrow">המעקב שלך</p><h2 id="medicines-title">התרופות שלי</h2></div>
           <button class="primary-button compact" type="button" data-action="add-med">＋ תרופה</button>
         </div>
+        <div class="source-picker"><label for="intake-source">מקור למנה הבאה</label><select id="intake-source"><option value="home">בית</option><option value="bag">תיק</option></select></div>
         <div id="medicines-list" class="medicine-list"></div>
       </section>
 
       <section class="section-block" aria-labelledby="today-log-title">
         <div class="section-heading">
           <div><p class="eyebrow">מה כבר קרה</p><h2 id="today-log-title">היומן של היום</h2></div>
-          <button class="text-button" type="button" data-action="undo" id="undo-button" disabled>↶ ביטול</button>
         </div>
         <div id="today-log" class="log-list"></div>
       </section>
@@ -63,7 +64,9 @@
 
     <section class="view" id="view-history" aria-labelledby="history-title">
       <div class="page-heading"><p class="eyebrow">תיעוד אישי</p><h1 id="history-title">יומן נטילות</h1><p class="subtle">כל הנטילות והמשובים, לפי סדר הזמן.</p></div>
+      <section id="pinned-timers" class="pinned-timers" hidden aria-labelledby="pinned-timers-title"><h2 id="pinned-timers-title">טיימרים אחרונים לפי קטגוריה</h2><div id="pinned-timer-list" class="log-list"></div></section>
       <div id="history-list" class="log-list"></div>
+      <button class="secondary-button history-load" type="button" data-action="load-history" id="load-history" hidden>טעינת נטילות קודמות</button>
     </section>
 
     <section class="view" id="view-stats" aria-labelledby="stats-title">
@@ -73,12 +76,34 @@
         <button type="button" data-period="month">חודשי · 30 יום</button>
       </div>
       <section class="stat-card"><h2>נטילות לאורך זמן</h2><div id="intake-chart" class="chart" role="img"></div></section>
-      <section class="stat-card"><h2>שימוש לפי תרופה</h2><div id="medicine-stats" class="bar-list"></div></section>
+      <section class="stat-card"><h2>שימוש לפי תרופה</h2><details class="stats-filter"><summary>בחירת תרופות לגרף</summary><div id="medicine-filter" class="medicine-filter"></div></details><div id="medicine-stats" class="bar-list"></div></section>
       <section class="stat-card"><h2>הרגשה אחרי נטילה</h2><div id="mood-stats" class="mood-summary"></div><div id="mood-chart" class="chart mood-chart" role="img"></div></section>
+    </section>
+
+    <section class="view" id="view-alarms" aria-labelledby="alarms-title">
+      <div class="page-heading"><p class="eyebrow">שגרת הנטילה</p><h1 id="alarms-title">שעוני החבילות</h1><p class="subtle">בחרו חבילה, ימים ושעה. ניתן להפעיל ולכבות כל שעון בנפרד.</p></div>
+      <div class="section-heading"><h2>השעונים שלי</h2><button class="primary-button compact" type="button" data-action="add-alarm">＋ שעון</button></div>
+      <div id="alarms-list" class="medicine-list"></div>
+      <p class="disclaimer">התראות ברקע ומסך מלא דורשים את אפליקציית Android וההרשאות המתאימות. גרסת האתר אינה מתזמנת שעונים כשהיא סגורה.</p>
+    </section>
+
+    <section class="view" id="view-inventory" aria-labelledby="inventory-title">
+      <div class="page-heading"><p class="eyebrow">הבית והתיק</p><h1 id="inventory-title">מלאי התרופות</h1><p class="subtle">חפיסות סגורות ויחידות פתוחות בבית, וכמות נפרדת בתיק.</p></div>
+      <div id="inventory-list" class="medicine-list"></div>
     </section>
 
     <section class="view" id="view-settings" aria-labelledby="settings-title">
       <div class="page-heading"><p class="eyebrow">בשליטה שלך</p><h1 id="settings-title">הגדרות</h1><p class="subtle">העדפות האפליקציה נשמרות במכשיר.</p></div>
+      <section class="settings-card">
+        <h2>מראה האפליקציה</h2>
+        <div class="field"><label for="appearance">מצב תצוגה</label><select id="appearance"><option value="system">לפי המכשיר</option><option value="light">בהיר</option><option value="dark">כהה</option></select></div>
+        <div class="field appearance-color"><label for="accent-color">צבע נושא</label><select id="accent-color"><option value="green">ירוק מרווה</option><option value="blue">כחול</option><option value="purple">סגול</option><option value="berry">פטל</option></select></div>
+      </section>
+      <section class="settings-card">
+        <h2>מקור ברירת מחדל לנטילות</h2>
+        <p class="subtle">נטילות מהתראות וווידג׳טים משתמשות בברירת המחדל. במסך היום ניתן לבחור מקור אחר לנטילה.</p>
+        <div class="field"><label for="default-source">מלאי ברירת מחדל</label><select id="default-source"><option value="home">בית</option><option value="bag">תיק</option></select></div>
+      </section>
       <section class="settings-card">
         <h2>איך לפנות אליי?</h2>
         <p class="subtle">אפשר לבחור ניסוח בלשון נקבה, זכר או ניסוח ניטרלי.</p>
@@ -89,12 +114,14 @@
         </div>
       </section>
       <section class="settings-card">
-        <div class="settings-row"><div><h2>תזכורות והתראות</h2><p class="subtle">התראות פועלות כשהאפליקציה פתוחה. לתזמון ברקע נדרשת תמיכת המכשיר.</p></div><button class="secondary-button" type="button" data-action="notifications">הפעלת התראות</button></div>
+        <div class="settings-row"><div><h2>תזכורות והתראות</h2><p class="subtle" id="reminder-description">באתר התראות פועלות כשהאפליקציה פתוחה בלבד. בגרסת Android יש לאשר התראות ותזמון מדויק.</p></div><button class="secondary-button" type="button" data-action="notifications">הפעלת התראות</button></div>
+        <div class="field snooze-setting"><label for="snooze-minutes">משך דחייה (דקות)</label><input id="snooze-minutes" type="number" min="1" max="1440" step="1" value="15"><button class="secondary-button" type="button" data-action="save-snooze">שמירה</button></div>
+        <div class="field snooze-setting"><label for="timer-hours">משך התראת טיימר ברירת מחדל (שעות)</label><input id="timer-hours" type="number" min="0.5" max="168" step="0.5" value="8"><button class="secondary-button" type="button" data-action="save-timer-hours">שמירה</button><span class="form-hint">ההתראה תוסר אוטומטית בסוף הזמן או בלחיצה על ביטול. ניתן להגדיר זמן אחר לכל תרופה.</span></div>
       </section>
       <section class="settings-card">
-        <h2>כללי בטיחות לפי קטגוריה</h2>
-        <p class="subtle">כלל אחד חל על כל התרופות בקטגוריה: המתנה מינימלית בין נטילות ומכסת נטילות ליום.</p>
-        <div id="category-rules" class="category-rules"></div>
+        <h2>קטגוריות וחבילות</h2>
+        <p class="subtle">מונים, כללי בטיחות והגדרות חבילות.</p>
+        <button class="secondary-button" type="button" data-view="groups">פתיחת הגדרות קטגוריות וחבילות</button>
       </section>
       <section class="settings-card">
         <h2>הנתונים שלך</h2>
@@ -103,17 +130,26 @@
       </section>
       <p class="disclaimer">הכלי נועד לתיעוד בלבד ואינו מחליף ייעוץ רפואי. יש לפעול לפי הוראות הרופא/ה והעלון לצרכן.</p>
     </section>
+    <section class="view" id="view-groups" aria-labelledby="groups-title">
+      <div class="page-heading"><p class="eyebrow">שגרת הנטילה</p><h1 id="groups-title">קטגוריות וחבילות</h1><p class="subtle">הגדרות משותפות לכל התרופות בקטגוריה, ומעקב אחר חבילות.</p></div>
+      <section class="settings-card"><h2>מונים וכללי בטיחות לפי קטגוריה</h2><p class="subtle">אפשר להציג מונה נטילות במסך הבית ולהגדיר מרווח ומכסה יומית לכל קטגוריה.</p><div id="category-rules" class="category-rules"></div></section>
+      <section class="settings-card"><h2>הגדרות חבילות</h2><div id="pack-settings" class="category-rules"></div></section>
+      <button class="secondary-button" type="button" data-view="settings">חזרה להגדרות</button>
+    </section>
   </main>
 
   <nav class="bottom-nav" aria-label="ניווט ראשי">
     <button class="nav-item active" type="button" data-view="home"><span aria-hidden="true">⌂</span><small>היום</small></button>
     <button class="nav-item" type="button" data-view="history"><span aria-hidden="true">▤</span><small>יומן</small></button>
     <button class="nav-item" type="button" data-view="stats"><span aria-hidden="true">▥</span><small>נתונים</small></button>
+    <button class="nav-item" type="button" data-view="inventory"><span aria-hidden="true">▧</span><small>מלאי</small></button>
+    <button class="nav-item" type="button" data-view="alarms"><span aria-hidden="true">◷</span><small>שעונים</small></button>
     <button class="nav-item" type="button" data-view="settings"><span aria-hidden="true">⚙</span><small>הגדרות</small></button>
   </nav>
 
   <dialog id="modal" class="modal"><div id="modal-content"></div></dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="./app.js?v=4" defer></script>
+  <script src="./inventory.js?v=10" defer></script>
+  <script src="./app.js?v=10" defer></script>
 </body>
 </html>

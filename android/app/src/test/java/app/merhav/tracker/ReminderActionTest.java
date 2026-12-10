@@ -1,0 +1,315 @@
+package app.merhav.tracker;
+
+import android.content.Context;
+import android.content.Intent;
+import android.app.Notification;
+import android.app.NotificationManager;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertNotNull;
+import static org.robolectric.Shadows.shadowOf;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 28)
+public class ReminderActionTest {
+    private Context context;
+    private ReminderReceiver receiver;
+
+    @Before public void setup() {
+        context = RuntimeEnvironment.getApplication();
+        Store.prefs(context).edit().clear().commit();
+        receiver = new ReminderReceiver();
+        ReminderScheduler.channels(context);
+    }
+
+    private JSONObject state(int max) throws Exception {
+        JSONObject medicine = new JSONObject().put("id", "a").put("name", "בדיקה").put("type", "regular")
+                .put("category", "קבוצה").put("stock", 5).put("quantity", 2);
+        return new JSONObject().put("medicines", new JSONArray().put(medicine)).put("events", new JSONArray())
+                .put("alarms", new JSONArray()).put("packs", new JSONArray()).put("feedback", new JSONArray())
+                .put("settings", new JSONObject().put("snoozeMinutes", 23))
+                .put("categoryRules", new JSONObject().put("קבוצה", new JSONObject().put("minHours", 0).put("maxPerDay", max)))
+                .put("nativeSnoozes", new JSONObject());
+    }
+
+    private String notificationToken(JSONObject state) throws Exception {
+        ReminderScheduler.notify(context, state, "med:a", false);
+        return new JSONObject(Store.prefs(context).getString("notificationTokens", "{}")).getString("med:a");
+    }
+
+    private void action(String action, String token) {
+        receiver.onReceive(context, new Intent(context, ReminderReceiver.class).setAction(action)
+                .putExtra("key", "med:a").putExtra("token", token));
+    }
+
+    @Test public void takenIsRecordedOnceAndUpdatesStock() throws Exception {
+        JSONObject state = state(0);
+        assertTrue(Store.write(context, state));
+        String token = notificationToken(state);
+        action(ReminderScheduler.ACTION_TAKE, token);
+        action(ReminderScheduler.ACTION_TAKE, token);
+        JSONObject saved = Store.state(context);
+        assertEquals(1, saved.getJSONArray("events").length());
+        assertEquals(3.0, Inventory.total(saved.getJSONArray("medicines").getJSONObject(0), "home"), 0.001);
+        assertEquals("home", saved.getJSONArray("events").getJSONObject(0).getJSONObject("stockChange").getString("source"));
+    }
+
+    @Test public void snoozeUsesConfiguredInterval() throws Exception {
+        JSONObject state = state(0);
+        assertTrue(Store.write(context, state));
+        String token = notificationToken(state);
+        long start = System.currentTimeMillis();
+        action(ReminderScheduler.ACTION_SNOOZE, token);
+        long due = Store.state(context).getJSONObject("nativeSnoozes").getLong("med:a");
+        assertTrue(due >= start + 23 * 60000L);
+        assertTrue(due <= System.currentTimeMillis() + 23 * 60000L);
+        assertFalse(ReminderScheduler.activeToken(context, "med:a", token));
+    }
+
+    @Test public void unsafeActionDoesNotRecordOrChangeStock() throws Exception {
+        JSONObject state = state(1);
+        state.getJSONArray("events").put(new JSONObject().put("id", "old").put("medId", "a").put("time", System.currentTimeMillis()));
+        assertTrue(Store.write(context, state));
+        String token = notificationToken(state);
+        action(ReminderScheduler.ACTION_TAKE, token);
+        JSONObject saved = Store.state(context);
+        assertEquals(1, saved.getJSONArray("events").length());
+        assertEquals(5, saved.getJSONArray("medicines").getJSONObject(0).getInt("stock"));
+        assertFalse(ReminderScheduler.activeToken(context, "med:a", token));
+    }
+
+    @Test public void takingInAppInvalidatesOutstandingAction() throws Exception {
+        JSONObject before = state(0);
+        assertTrue(Store.write(context, before));
+        String token = notificationToken(before);
+        JSONObject after = new JSONObject(before.toString());
+        after.getJSONArray("events").put(new JSONObject().put("id", "from-app").put("medId", "a"));
+        java.util.Set<String> invalidated = ReminderScheduler.invalidatedNotifications(before, after);
+        assertTrue(Store.write(context, after, invalidated, null, null));
+        ReminderScheduler.cancelDisplayed(context, invalidated);
+        action(ReminderScheduler.ACTION_TAKE, token);
+        assertEquals(1, Store.state(context).getJSONArray("events").length());
+        assertFalse(ReminderScheduler.activeToken(context, "med:a", token));
+    }
+
+    @Test public void reschedulingPreservesPreviouslyScheduledTime() throws Exception {
+        JSONObject state = state(0);
+        state.getJSONArray("medicines").getJSONObject(0).put("reminderTime", "08:00");
+        ReminderScheduler.reschedule(context, state);
+        long due = new JSONObject(Store.prefs(context).getString("scheduledTimes", "{}")).getLong("med:a");
+        ReminderScheduler.reschedule(context, state);
+        assertEquals(due, new JSONObject(Store.prefs(context).getString("scheduledTimes", "{}")).getLong("med:a"));
+    }
+
+    @Test public void dueReminderSurvivesEditsButIsNotRepeatedAfterDelivery() throws Exception {
+        JSONObject state = state(0);
+        state.getJSONArray("medicines").getJSONObject(0).put("reminderTime", "08:00");
+        long due = System.currentTimeMillis() - 60000;
+        Store.prefs(context).edit()
+                .putString("scheduledTimes", new JSONObject().put("med:a", due).toString())
+                .putString("scheduledSpecs", new JSONObject().put("med:a", "daily:08:00").toString()).commit();
+        ReminderScheduler.reschedule(context, state);
+        assertEquals(due, new JSONObject(Store.prefs(context).getString("scheduledTimes", "{}")).getLong("med:a"));
+        ReminderScheduler.consume(context, "med:a");
+        ReminderScheduler.reschedule(context, state);
+        assertTrue(new JSONObject(Store.prefs(context).getString("scheduledTimes", "{}")).getLong("med:a") > System.currentTimeMillis());
+    }
+
+    @Test public void takingPackageFromNotificationRecordsOneGroup() throws Exception {
+        JSONObject state = state(0);
+        state.getJSONArray("medicines").put(new JSONObject().put("id", "b").put("name", "שנייה")
+                .put("type", "timer").put("category", "אחרת").put("stock", 3).put("quantity", 1));
+        state.getJSONArray("packs").put(new JSONObject().put("id", "pack").put("name", "בוקר")
+                .put("medIds", new JSONArray().put("a").put("b")));
+        state.getJSONArray("alarms").put(new JSONObject().put("id", "alarm").put("packId", "pack").put("enabled", true));
+        assertTrue(Store.write(context, state));
+        ReminderScheduler.notify(context, state, "pack:alarm", false);
+        String token = new JSONObject(Store.prefs(context).getString("notificationTokens", "{}")).getString("pack:alarm");
+        receiver.onReceive(context, new Intent(context, ReminderReceiver.class).setAction(ReminderScheduler.ACTION_TAKE)
+                .putExtra("key", "pack:alarm").putExtra("token", token));
+        JSONArray events = Store.state(context).getJSONArray("events");
+        assertEquals(2, events.length());
+        assertEquals(events.getJSONObject(0).getString("groupId"), events.getJSONObject(1).getString("groupId"));
+        assertEquals("pack", events.getJSONObject(0).getString("packId"));
+    }
+
+    @Test public void notificationUsesConfiguredBagAndFeedbackOptIn() throws Exception {
+        JSONObject state = state(0);
+        JSONObject med = state.getJSONArray("medicines").getJSONObject(0).put("feedbackEnabled", true);
+        Inventory.ensure(med).getJSONObject("bag").put("quantity", 4);
+        state.getJSONObject("settings").put("stockSource", "bag");
+        assertTrue(Store.write(context, state));
+        action(ReminderScheduler.ACTION_TAKE, notificationToken(state));
+        JSONObject saved = Store.state(context);
+        JSONObject event = saved.getJSONArray("events").getJSONObject(0);
+        assertEquals(2.0, Inventory.total(saved.getJSONArray("medicines").getJSONObject(0), "bag"), 0.001);
+        assertEquals(5.0, Inventory.total(saved.getJSONArray("medicines").getJSONObject(0), "home"), 0.001);
+        assertEquals("bag", event.getJSONObject("stockChange").getString("source"));
+        assertTrue(event.getLong("feedbackDue") > event.getLong("time"));
+    }
+
+    @Test public void shortageRequiresExplicitInAppOverride() throws Exception {
+        JSONObject state = state(0);
+        JSONObject med = state.getJSONArray("medicines").getJSONObject(0);
+        Inventory.ensure(med).getJSONObject("bag").put("quantity", 1);
+        state.getJSONObject("settings").put("stockSource", "bag");
+        assertTrue(Store.write(context, state));
+        action(ReminderScheduler.ACTION_TAKE, notificationToken(state));
+        JSONObject saved = Store.state(context);
+        assertEquals(0, saved.getJSONArray("events").length());
+        assertEquals(1.0, Inventory.total(saved.getJSONArray("medicines").getJSONObject(0), "bag"), 0.001);
+    }
+
+    @Test public void feedbackReminderRequiresOptInAndDisablingCancelsIt() throws Exception {
+        JSONObject state = state(0);
+        long due = System.currentTimeMillis() + 60000;
+        state.getJSONArray("events").put(new JSONObject().put("id", "event").put("medId", "a").put("feedbackDue", due));
+        ReminderScheduler.reschedule(context, state);
+        assertFalse(new JSONObject(Store.prefs(context).getString("scheduledTimes", "{}")).has("feedback:event"));
+        state.getJSONArray("medicines").getJSONObject(0).put("feedbackEnabled", true);
+        ReminderScheduler.reschedule(context, state);
+        assertTrue(new JSONObject(Store.prefs(context).getString("scheduledTimes", "{}")).has("feedback:event"));
+        JSONObject disabled = new JSONObject(state.toString());
+        disabled.getJSONArray("medicines").getJSONObject(0).put("feedbackEnabled", false);
+        assertTrue(ReminderScheduler.invalidatedNotifications(state, disabled).contains("feedback:event"));
+        ReminderScheduler.reschedule(context, disabled);
+        assertFalse(new JSONObject(Store.prefs(context).getString("scheduledTimes", "{}")).has("feedback:event"));
+    }
+
+    @Test public void stockRemindersTrackHomeAndBagAndClearOnRefill() throws Exception {
+        JSONObject state = state(0);
+        JSONObject med = state.getJSONArray("medicines").getJSONObject(0);
+        Inventory.ensure(med).getJSONObject("bag").put("quantity", 1);
+        ReminderScheduler.reschedule(context, state);
+        JSONObject days = new JSONObject(Store.prefs(context).getString("stockAlertDays", "{}"));
+        assertTrue(days.has("stock:home:a"));
+        assertTrue(days.has("stock:bag:a"));
+        JSONObject times = new JSONObject(Store.prefs(context).getString("scheduledTimes", "{}"));
+        assertTrue(times.getLong("stock:bag:a") > System.currentTimeMillis());
+        med.getJSONObject("inventory").getJSONObject("bag").put("quantity", 10);
+        ReminderScheduler.reschedule(context, state);
+        days = new JSONObject(Store.prefs(context).getString("stockAlertDays", "{}"));
+        assertTrue(days.has("stock:home:a"));
+        assertFalse(days.has("stock:bag:a"));
+    }
+
+    @Test public void packCannotBeTakenAgainThroughAnotherAlarm() throws Exception {
+        JSONObject state = state(0);
+        state.getJSONArray("packs").put(new JSONObject().put("id", "pack").put("name", "בוקר").put("medIds", new JSONArray().put("a")));
+        state.getJSONArray("alarms").put(new JSONObject().put("id", "first").put("packId", "pack").put("enabled", true));
+        state.getJSONArray("alarms").put(new JSONObject().put("id", "second").put("packId", "pack").put("enabled", true));
+        assertTrue(Store.write(context, state));
+        ReminderScheduler.notify(context, state, "pack:first", false);
+        ReminderScheduler.notify(context, state, "pack:second", false);
+        JSONObject tokens = new JSONObject(Store.prefs(context).getString("notificationTokens", "{}"));
+        receiver.onReceive(context, new Intent(context, ReminderReceiver.class).setAction(ReminderScheduler.ACTION_TAKE)
+                .putExtra("key", "pack:first").putExtra("token", tokens.getString("pack:first")));
+        receiver.onReceive(context, new Intent(context, ReminderReceiver.class).setAction(ReminderScheduler.ACTION_TAKE)
+                .putExtra("key", "pack:second").putExtra("token", tokens.getString("pack:second")));
+        JSONObject saved = Store.state(context);
+        assertEquals(1, saved.getJSONArray("events").length());
+        assertEquals(1, saved.getJSONArray("packIntakes").length());
+        assertFalse(ReminderScheduler.exists(saved, "pack:second"));
+        saved.getJSONArray("events").remove(0);
+        assertFalse(ReminderScheduler.exists(saved, "pack:second"));
+    }
+
+    @Test public void groupedMedicineCancelsIndependentReminder() throws Exception {
+        JSONObject before = state(0);
+        before.getJSONArray("medicines").getJSONObject(0).put("reminderTime", "08:00");
+        JSONObject after = new JSONObject(before.toString());
+        after.getJSONArray("packs").put(new JSONObject().put("id", "p").put("medIds", new JSONArray().put("a")));
+        assertTrue(ReminderScheduler.invalidatedNotifications(before, after).contains("med:a"));
+        assertFalse(ReminderScheduler.exists(after, "med:a"));
+        ReminderScheduler.reschedule(context, after);
+        assertFalse(new JSONObject(Store.prefs(context).getString("scheduledTimes", "{}")).has("med:a"));
+    }
+
+    @Test public void timerNotificationTracksEachEventAndIsRemovedWhenUndoneOrExpired() throws Exception {
+        JSONObject state = state(0);
+        long now = System.currentTimeMillis();
+        state.getJSONArray("medicines").getJSONObject(0).put("type", "timer");
+        state.getJSONArray("events").put(new JSONObject().put("id", "timer-one").put("medId", "a").put("medName", "בדיקה").put("time", now - 1000).put("timer", true));
+        ReminderScheduler.reschedule(context, state);
+        NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        Notification notification = shadowOf(manager).getNotification("timer:timer-one".hashCode());
+        assertNotNull(notification);
+        assertTrue(notification.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER));
+        assertEquals(now - 1000, notification.when);
+        assertTrue(new JSONObject(Store.prefs(context).getString("scheduledTimes", "{}")).has("timer:timer-one"));
+        state.getJSONArray("events").remove(0);
+        ReminderScheduler.reschedule(context, state);
+        assertNull(shadowOf(manager).getNotification("timer:timer-one".hashCode()));
+        state.getJSONArray("events").put(new JSONObject().put("id", "expired").put("medId", "a").put("time", now - 86400001L).put("timer", true));
+        ReminderScheduler.reschedule(context, state);
+        assertNull(shadowOf(manager).getNotification("timer:expired".hashCode()));
+    }
+
+    @Test public void packWithAlreadyTakenMedicineRequiresAppConfirmation() throws Exception {
+        JSONObject state = state(0);
+        state.getJSONArray("packs").put(new JSONObject().put("id", "p").put("medIds", new JSONArray().put("a")));
+        state.getJSONArray("alarms").put(new JSONObject().put("id", "alarm").put("packId", "p").put("enabled", true));
+        state.getJSONArray("events").put(new JSONObject().put("id", "individual").put("medId", "a").put("time", System.currentTimeMillis()));
+        assertTrue(ReminderReceiver.packContainsTakenMedicine(state, "pack:alarm", System.currentTimeMillis()));
+    }
+
+    @Test public void regularPackReminderDoesNotOpenFullScreenAlarm() throws Exception {
+        JSONObject state = state(0);
+        state.getJSONArray("packs").put(new JSONObject().put("id", "p").put("name", "בוקר").put("medIds", new JSONArray().put("a")));
+        JSONObject alarm = new JSONObject().put("id", "alarm").put("packId", "p").put("enabled", true)
+                .put("notificationEnabled", true).put("alarmClock", false);
+        state.getJSONArray("alarms").put(alarm);
+        ReminderScheduler.notify(context, state, "pack:alarm", false);
+        NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        Notification notification = shadowOf(manager).getNotification("pack:alarm".hashCode());
+        assertNotNull(notification);
+        assertEquals(ReminderScheduler.CHANNEL_MED, notification.getChannelId());
+        assertNull(notification.fullScreenIntent);
+        alarm.put("notificationEnabled", false);
+        assertFalse(ReminderScheduler.exists(state, "pack:alarm"));
+    }
+
+    @Test public void timerUsesDefaultAndMedicineSpecificDurations() throws Exception {
+        JSONObject state = state(0);
+        long now = System.currentTimeMillis();
+        JSONObject med = state.getJSONArray("medicines").getJSONObject(0).put("type", "timer");
+        state.getJSONArray("events").put(new JSONObject().put("id", "timer").put("medId", "a").put("time", now - 1000).put("timer", true));
+        ReminderScheduler.reschedule(context, state);
+        JSONObject times = new JSONObject(Store.prefs(context).getString("scheduledTimes", "{}"));
+        assertEquals(now - 1000 + 8 * 3600000L, times.getLong("timer:timer"));
+        state.getJSONObject("settings").put("timerHours", 2);
+        ReminderScheduler.reschedule(context, state);
+        times = new JSONObject(Store.prefs(context).getString("scheduledTimes", "{}"));
+        assertEquals(now - 1000 + 2 * 3600000L, times.getLong("timer:timer"));
+        med.put("timerHours", 3);
+        ReminderScheduler.reschedule(context, state);
+        times = new JSONObject(Store.prefs(context).getString("scheduledTimes", "{}"));
+        assertEquals(now - 1000 + 3 * 3600000L, times.getLong("timer:timer"));
+    }
+
+    @Test public void cancelledTimerRemainsDismissedWithoutRemovingIntake() throws Exception {
+        JSONObject state = state(0);
+        state.getJSONArray("medicines").getJSONObject(0).put("type", "timer");
+        state.getJSONArray("events").put(new JSONObject().put("id", "timer").put("medId", "a").put("time", System.currentTimeMillis()).put("timer", true));
+        assertTrue(Store.write(context, state));
+        ReminderScheduler.reschedule(context, state);
+        NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        assertNotNull(shadowOf(manager).getNotification("timer:timer".hashCode()));
+        receiver.onReceive(context, new Intent(context, ReminderReceiver.class).setAction(ReminderScheduler.ACTION_CANCEL_TIMER).putExtra("key", "timer:timer"));
+        assertNull(shadowOf(manager).getNotification("timer:timer".hashCode()));
+        assertEquals(1, Store.state(context).getJSONArray("events").length());
+        ReminderScheduler.reschedule(context, Store.state(context));
+        assertNull(shadowOf(manager).getNotification("timer:timer".hashCode()));
+        assertFalse(new JSONObject(Store.prefs(context).getString("scheduledTimes", "{}")).has("timer:timer"));
+    }
+}

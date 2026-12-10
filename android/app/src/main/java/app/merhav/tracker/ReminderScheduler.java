@@ -1,0 +1,469 @@
+package app.merhav.tracker;
+
+import android.app.AlarmManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.media.AudioAttributes;
+import android.net.Uri;
+import android.os.Build;
+import android.os.SystemClock;
+import android.provider.Settings;
+import android.util.Log;
+import android.widget.RemoteViews;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+import java.util.Calendar;
+import java.util.Locale;
+import java.util.UUID;
+
+final class ReminderScheduler {
+    static final String CHANNEL_MED = "medications";
+    static final String CHANNEL_PACK = "pack_alarms";
+    static final String CHANNEL_TIMER = "medication_timers";
+    static final String ACTION_FIRE = "app.merhav.tracker.FIRE";
+    static final String ACTION_TAKE = "app.merhav.tracker.TAKE";
+    static final String ACTION_SNOOZE = "app.merhav.tracker.SNOOZE";
+    static final String ACTION_CANCEL_TIMER = "app.merhav.tracker.CANCEL_TIMER";
+
+    static JSONObject find(JSONArray array, String id) {
+        if (array == null) return null;
+        for (int i = 0; i < array.length(); i++) {
+            JSONObject item = array.optJSONObject(i);
+            if (item != null && id.equals(item.optString("id"))) return item;
+        }
+        return null;
+    }
+
+    private static PendingIntent broadcast(Context context, String action, String key) {
+        return broadcast(context, action, key, null);
+    }
+
+    private static PendingIntent broadcast(Context context, String action, String key, String token) {
+        Intent intent = new Intent(context, ReminderReceiver.class).setAction(action)
+                .setData(new Uri.Builder().scheme("merhav").authority("reminder").appendPath(key).build())
+                .putExtra("key", key).putExtra("token", token);
+        return PendingIntent.getBroadcast(context, 0, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    static PendingIntent open(Context context, String key) {
+        Intent intent = new Intent(context, MainActivity.class)
+                .setAction("app.merhav.tracker.OPEN")
+                .setData(new Uri.Builder().scheme("merhav").authority("open").appendPath(key).build())
+                .putExtra("key", key)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        return PendingIntent.getActivity(context, 0, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    static PendingIntent openAlarm(Context context, String key, String token) {
+        Intent intent = new Intent(context, AlarmActivity.class)
+                .setData(new Uri.Builder().scheme("merhav").authority("alarm").appendPath(key).build())
+                .putExtra("key", key).putExtra("token", token)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        return PendingIntent.getActivity(context, 0, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    static boolean canSchedule(Context context) {
+        AlarmManager manager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        return Build.VERSION.SDK_INT < 31 || manager.canScheduleExactAlarms();
+    }
+
+    static void channels(Context context) {
+        NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        NotificationChannel med = new NotificationChannel(CHANNEL_MED, "תזכורות לתרופות", NotificationManager.IMPORTANCE_HIGH);
+        med.setDescription("תזכורות לנטילת תרופות ומשוב");
+        manager.createNotificationChannel(med);
+        NotificationChannel pack = new NotificationChannel(CHANNEL_PACK, "שעוני חבילות", NotificationManager.IMPORTANCE_HIGH);
+        pack.setDescription("שעוני חבילות עם צליל שעון מעורר");
+        pack.setSound(Settings.System.DEFAULT_ALARM_ALERT_URI,
+                new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build());
+        manager.createNotificationChannel(pack);
+        NotificationChannel timer = new NotificationChannel(CHANNEL_TIMER, "טיימרים לנטילות", NotificationManager.IMPORTANCE_LOW);
+        timer.setDescription("זמן שחלף מאז נטילת תרופה עם טיימר");
+        timer.setSound(null, null);
+        manager.createNotificationChannel(timer);
+    }
+
+    private static void schedule(Context context, JSONObject state, String key, long time, String specification,
+                                 JSONArray keys, JSONObject oldTimes, JSONObject oldSpecs,
+                                 JSONObject newTimes, JSONObject newSpecs) throws JSONException {
+        if (time <= 0) return;
+        if (specification.equals(oldSpecs.optString(key)) && oldTimes.optLong(key) > 0) {
+            time = oldTimes.optLong(key);
+        }
+        keys.put(key);
+        newTimes.put(key, time);
+        newSpecs.put(key, specification);
+        if (!canNotify(context, key, state)) return;
+        AlarmManager manager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        try {
+            if (canSchedule(context)) manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, broadcast(context, ACTION_FIRE, key));
+            else if (key.startsWith("timer:")) manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, broadcast(context, ACTION_FIRE, key));
+        } catch (SecurityException error) {
+            Log.e("MerhavAlarm", "Exact alarm permission missing", error);
+        }
+    }
+
+    private static long nextTime(String time, JSONArray days) { return nextTime(time, days, false); }
+
+    private static long nextTime(String time, JSONArray days, boolean skipToday) {
+        if (time == null || !time.matches("\\d{2}:\\d{2}")) return 0;
+        int hour = Integer.parseInt(time.substring(0, 2));
+        int minute = Integer.parseInt(time.substring(3, 5));
+        if (hour > 23 || minute > 59) return 0;
+        Calendar candidate = Calendar.getInstance();
+        candidate.set(Calendar.HOUR_OF_DAY, hour);
+        candidate.set(Calendar.MINUTE, minute);
+        candidate.set(Calendar.SECOND, 0);
+        candidate.set(Calendar.MILLISECOND, 0);
+        long now = System.currentTimeMillis();
+        for (int i = 0; i < 8; i++) {
+            int day = candidate.get(Calendar.DAY_OF_WEEK) - 1;
+            boolean included = days == null;
+            if (days != null) for (int j = 0; j < days.length(); j++) if (days.optInt(j, -1) == day) included = true;
+            if (included && !(skipToday && i == 0) && candidate.getTimeInMillis() > now) return candidate.getTimeInMillis();
+            candidate.add(Calendar.DAY_OF_YEAR, 1);
+        }
+        return 0;
+    }
+
+    static void reschedule(Context context, JSONObject state) throws JSONException {
+        AlarmManager manager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        JSONArray old = new JSONArray(Store.prefs(context).getString("scheduledKeys", "[]"));
+        JSONObject oldTimes = new JSONObject(Store.prefs(context).getString("scheduledTimes", "{}"));
+        JSONObject oldSpecs = new JSONObject(Store.prefs(context).getString("scheduledSpecs", "{}"));
+        for (int i = 0; i < old.length(); i++) manager.cancel(broadcast(context, ACTION_FIRE, old.getString(i)));
+        JSONArray keys = new JSONArray();
+        JSONObject times = new JSONObject();
+        JSONObject specs = new JSONObject();
+        JSONArray medicines = state.optJSONArray("medicines");
+        if (medicines != null) for (int i = 0; i < medicines.length(); i++) {
+            JSONObject med = medicines.optJSONObject(i);
+            if (med != null && "regular".equals(med.optString("type")) && !ReminderReceiver.inPack(state, med.optString("id"))) {
+                String time = med.optString("reminderTime");
+                schedule(context, state, "med:" + med.optString("id"), nextTime(time, null), "daily:" + time, keys, oldTimes, oldSpecs, times, specs);
+            }
+        }
+        JSONArray alarms = state.optJSONArray("alarms");
+        if (alarms != null) for (int i = 0; i < alarms.length(); i++) {
+            JSONObject alarm = alarms.optJSONObject(i);
+            if (alarm != null && alarm.optBoolean("enabled") && alarmAlerts(alarm) && find(state.optJSONArray("packs"), alarm.optString("packId")) != null) {
+                String time = alarm.optString("time");
+                JSONArray days = alarm.optJSONArray("days");
+                boolean taken = ReminderReceiver.packTakenToday(state, alarm.optString("packId"), System.currentTimeMillis());
+                String date = taken ? new java.text.SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new java.util.Date()) : "";
+                schedule(context, state, "pack:" + alarm.optString("id"), nextTime(time, days, taken), "weekly:" + time + ":" + days + ":" + date,
+                        keys, oldTimes, oldSpecs, times, specs);
+            }
+        }
+        JSONObject snoozes = state.optJSONObject("nativeSnoozes");
+        if (snoozes != null) {
+            java.util.Iterator<String> iterator = snoozes.keys();
+            while (iterator.hasNext()) {
+                String key = iterator.next();
+                if (exists(state, key)) {
+                    long due = snoozes.optLong(key);
+                    schedule(context, state, "snooze:" + key, due, "once:" + due, keys, oldTimes, oldSpecs, times, specs);
+                }
+            }
+        }
+        JSONArray events = state.optJSONArray("events");
+        JSONArray feedback = state.optJSONArray("feedback");
+        if (events != null) for (int i = 0; i < events.length(); i++) {
+            JSONObject event = events.optJSONObject(i);
+            if (event == null || event.optLong("feedbackDue", 0) <= 0 || event.optBoolean("feedbackNotified")) continue;
+            JSONObject med = find(medicines, event.optString("medId"));
+            if (med == null || !med.optBoolean("feedbackEnabled", false)) continue;
+            boolean rated = false;
+            if (feedback != null) for (int j = 0; j < feedback.length(); j++) {
+                JSONObject rating = feedback.optJSONObject(j);
+                if (rating != null && event.optString("id").equals(rating.optString("eventId"))) rated = true;
+            }
+            if (!rated) {
+                long due = event.optLong("feedbackDue");
+                schedule(context, state, "feedback:" + event.optString("id"), due, "once:" + due, keys, oldTimes, oldSpecs, times, specs);
+            }
+        }
+        JSONArray oldTimerKeys = new JSONArray(Store.prefs(context).getString("timerNotificationKeys", "[]"));
+        JSONObject dismissedTimers = new JSONObject(Store.prefs(context).getString("dismissedTimers", "{}"));
+        java.util.Set<String> timerKeys = new java.util.HashSet<>();
+        java.util.Set<String> validTimerIds = new java.util.HashSet<>();
+        long now = System.currentTimeMillis();
+        if (events != null) for (int i = 0; i < events.length(); i++) {
+            JSONObject event = events.optJSONObject(i);
+            if (event == null) continue;
+            JSONObject med = find(medicines, event.optString("medId"));
+            boolean timer = event.has("timer") ? event.optBoolean("timer") : med != null && "timer".equals(med.optString("type"));
+            long taken = event.optLong("time", 0);
+            if (!timer || taken <= 0) continue;
+            validTimerIds.add(event.optString("id"));
+            if (taken > now) continue;
+            JSONObject settings = state.optJSONObject("settings");
+            double defaultHours = settings == null ? 8 : settings.optDouble("timerHours", 8);
+            if (!Double.isFinite(defaultHours) || defaultHours < 0.5 || defaultHours > 168) defaultHours = 8;
+            double hours = med != null && !med.isNull("timerHours") ? med.optDouble("timerHours", defaultHours)
+                    : med == null && !event.isNull("timerHours") ? event.optDouble("timerHours", defaultHours) : defaultHours;
+            if (!Double.isFinite(hours) || hours < 0.5 || hours > 168) hours = defaultHours;
+            long expires = taken + Math.round(hours * 3600000);
+            if (now >= expires) continue;
+            if (dismissedTimers.optBoolean(event.optString("id"))) continue;
+            String key = "timer:" + event.optString("id");
+            timerKeys.add(key);
+            if (canNotify(context, key, state)) notifyTimer(context, event);
+            schedule(context, state, key, expires, "timer:" + taken + ":" + hours, keys, oldTimes, oldSpecs, times, specs);
+        }
+        java.util.Iterator<String> dismissedIterator = dismissedTimers.keys();
+        java.util.ArrayList<String> clearDismissed = new java.util.ArrayList<>();
+        while (dismissedIterator.hasNext()) {
+            String id = dismissedIterator.next();
+            if (!validTimerIds.contains(id)) clearDismissed.add(id);
+        }
+        for (String id : clearDismissed) dismissedTimers.remove(id);
+        for (int i = 0; i < oldTimerKeys.length(); i++) {
+            String key = oldTimerKeys.optString(i);
+            if (!timerKeys.contains(key)) ((NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE)).cancel(key.hashCode());
+        }
+        JSONObject stockDays = new JSONObject(Store.prefs(context).getString("stockAlertDays", "{}"));
+        java.util.Set<String> lowKeys = new java.util.HashSet<>();
+        String today = new java.text.SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new java.util.Date());
+        if (medicines != null) for (int i = 0; i < medicines.length(); i++) {
+            JSONObject med = medicines.optJSONObject(i);
+            if (med == null) continue;
+            for (String source : new String[]{"home", "bag"}) {
+                if (!Inventory.low(med, source)) continue;
+                String key = "stock:" + source + ":" + med.optString("id");
+                lowKeys.add(key);
+                if (!today.equals(stockDays.optString(key)) && canNotify(context, key, state)) {
+                    notifyStock(context, med, source);
+                    stockDays.put(key, today);
+                }
+                long due = today.equals(stockDays.optString(key)) ? nextTime("09:00", null) : System.currentTimeMillis() + 1000;
+                schedule(context, state, key, due, "stock:" + stockDays.optString(key), keys, oldTimes, oldSpecs, times, specs);
+            }
+        }
+        java.util.Iterator<String> stockIterator = stockDays.keys();
+        java.util.ArrayList<String> clearStock = new java.util.ArrayList<>();
+        while (stockIterator.hasNext()) {
+            String key = stockIterator.next();
+            if (!lowKeys.contains(key)) clearStock.add(key);
+        }
+        for (String key : clearStock) {
+            stockDays.remove(key);
+            ((NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE)).cancel(key.hashCode());
+        }
+        if (!Store.prefs(context).edit().putString("scheduledKeys", keys.toString())
+                .putString("scheduledTimes", times.toString()).putString("scheduledSpecs", specs.toString())
+                .putString("stockAlertDays", stockDays.toString()).putString("timerNotificationKeys", new JSONArray(timerKeys).toString())
+                .putString("dismissedTimers", dismissedTimers.toString()).commit()) {
+            throw new IllegalStateException("Unable to save scheduled reminder keys");
+        }
+        Widgets.updateAll(context, state);
+    }
+
+    static void notifyTimer(Context context, JSONObject event) {
+        String key = "timer:" + event.optString("id");
+        RemoteViews timer = new RemoteViews(context.getPackageName(), R.layout.notification_timer);
+        timer.setTextViewText(R.id.timer_name, event.optString("medName") + " · זמן מאז הנטילה");
+        timer.setChronometer(R.id.timer_clock, SystemClock.elapsedRealtime() - (System.currentTimeMillis() - event.optLong("time")), null, true);
+        Notification notification = new Notification.Builder(context, CHANNEL_TIMER)
+                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentTitle("זמן מאז נטילת תרופה")
+                .setContentText(event.optString("medName")).setWhen(event.optLong("time"))
+                .setShowWhen(true).setUsesChronometer(true).setOngoing(true).setOnlyAlertOnce(true)
+                .setStyle(new Notification.DecoratedCustomViewStyle()).setCustomContentView(timer).setCustomBigContentView(timer)
+                .addAction(new Notification.Action.Builder(null, "ביטול התראה", broadcast(context, ACTION_CANCEL_TIMER, key)).build())
+                .setContentIntent(open(context, "history:")).build();
+        ((NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE)).notify(key.hashCode(), notification);
+    }
+
+    static boolean alarmAlerts(JSONObject alarm) {
+        return alarm.optBoolean("notificationEnabled", true) || alarm.optBoolean("alarmClock", true);
+    }
+
+    static void notifyStock(Context context, JSONObject medicine, String source) throws JSONException {
+        String key = "stock:" + source + ":" + medicine.optString("id");
+        String label = "home".equals(source) ? "בבית" : "בתיק";
+        Notification notification = new Notification.Builder(context, CHANNEL_MED)
+                .setSmallIcon(android.R.drawable.stat_notify_error).setColor(0xffb64242)
+                .setContentTitle("מלאי נמוך " + label)
+                .setContentText(medicine.optString("name") + " · " + Inventory.total(medicine, source) + " יחידות")
+                .setContentIntent(open(context, "inventory:")).setAutoCancel(true)
+                .setCategory(Notification.CATEGORY_REMINDER).build();
+        try {
+            ((NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE)).notify(key.hashCode(), notification);
+        } catch (SecurityException error) {
+            Log.e("MerhavStock", "Notification permission missing", error);
+            throw error;
+        }
+    }
+
+    static void consume(Context context, String key) throws JSONException {
+        JSONObject times = new JSONObject(Store.prefs(context).getString("scheduledTimes", "{}"));
+        JSONObject specs = new JSONObject(Store.prefs(context).getString("scheduledSpecs", "{}"));
+        times.remove(key);
+        specs.remove(key);
+        if (!Store.prefs(context).edit().putString("scheduledTimes", times.toString()).putString("scheduledSpecs", specs.toString()).commit()) {
+            throw new IllegalStateException("Unable to consume reminder");
+        }
+    }
+
+    static boolean exists(JSONObject state, String key) {
+        if (key.startsWith("med:")) return find(state.optJSONArray("medicines"), key.substring(4)) != null && !ReminderReceiver.inPack(state, key.substring(4));
+        if (key.startsWith("pack:")) {
+            JSONObject alarm = find(state.optJSONArray("alarms"), key.substring(5));
+            return alarm != null && alarm.optBoolean("enabled") && alarmAlerts(alarm)
+                    && find(state.optJSONArray("packs"), alarm.optString("packId")) != null
+                    && !ReminderReceiver.packTakenToday(state, alarm.optString("packId"), System.currentTimeMillis());
+        }
+        return false;
+    }
+
+    static boolean canNotify(Context context, String key, JSONObject state) {
+        NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (!manager.areNotificationsEnabled()) return false;
+        String type = key.startsWith("snooze:") ? key.substring(7) : key;
+        JSONObject alarm = type.startsWith("pack:") ? find(state.optJSONArray("alarms"), type.substring(5)) : null;
+        String channelId = type.startsWith("timer:") ? CHANNEL_TIMER : alarm != null && alarm.optBoolean("alarmClock", true) ? CHANNEL_PACK : CHANNEL_MED;
+        NotificationChannel channel = manager.getNotificationChannel(channelId);
+        return channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
+    }
+
+    static void cancelNotification(Context context, String key) throws JSONException {
+        JSONObject tokens = new JSONObject(Store.prefs(context).getString("notificationTokens", "{}"));
+        tokens.remove(key);
+        if (!Store.prefs(context).edit().putString("notificationTokens", tokens.toString()).commit()) {
+            throw new IllegalStateException("Unable to clear notification");
+        }
+        ((NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE)).cancel(key.hashCode());
+    }
+
+    static boolean activeToken(Context context, String key, String token) throws JSONException {
+        return token != null && token.equals(new JSONObject(Store.prefs(context).getString("notificationTokens", "{}")).optString(key));
+    }
+
+    static void notifyFailure(Context context, String key) {
+        try {
+            channels(context);
+            Notification notification = new Notification.Builder(context, CHANNEL_MED)
+                    .setSmallIcon(android.R.drawable.stat_notify_error)
+                    .setContentTitle("לא ניתן לעבד את התזכורת")
+                    .setContentText("יש לפתוח את מרווח ולבדוק אם הפעולה נשמרה.")
+                    .setContentIntent(open(context, key)).setAutoCancel(true).build();
+            ((NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE)).notify(key.hashCode(), notification);
+        } catch (SecurityException error) {
+            Log.e("MerhavAlarm", "Cannot display reminder failure", error);
+        }
+    }
+
+    static java.util.Set<String> invalidatedNotifications(JSONObject before, JSONObject after) {
+        java.util.Set<String> keys = new java.util.HashSet<>();
+        JSONArray oldMedicines = before.optJSONArray("medicines");
+        if (oldMedicines != null) for (int i = 0; i < oldMedicines.length(); i++) {
+            JSONObject old = oldMedicines.optJSONObject(i);
+            if (old == null) continue;
+            JSONObject current = find(after.optJSONArray("medicines"), old.optString("id"));
+            if (current == null || !old.optString("type").equals(current.optString("type"))
+                    || !old.optString("reminderTime").equals(current.optString("reminderTime"))
+                    || !old.optString("name").equals(current.optString("name"))
+                    || !old.optString("dose").equals(current.optString("dose"))
+                    || ReminderReceiver.inPack(before, old.optString("id")) != ReminderReceiver.inPack(after, old.optString("id"))) {
+                keys.add("med:" + old.optString("id"));
+            }
+        }
+        JSONArray oldAlarms = before.optJSONArray("alarms");
+        if (oldAlarms != null) for (int i = 0; i < oldAlarms.length(); i++) {
+            JSONObject old = oldAlarms.optJSONObject(i);
+            if (old == null) continue;
+            JSONObject current = find(after.optJSONArray("alarms"), old.optString("id"));
+            if (current == null || !current.optBoolean("enabled")
+                    || !old.optString("packId").equals(current.optString("packId"))
+                    || !old.optString("time").equals(current.optString("time"))
+                    || !old.optString("days").equals(current.optString("days"))
+                    || old.optBoolean("alarmClock", true) != current.optBoolean("alarmClock", true)
+                    || old.optBoolean("notificationEnabled", true) != current.optBoolean("notificationEnabled", true)) {
+                keys.add("pack:" + old.optString("id"));
+            }
+        }
+        java.util.HashSet<String> previous = new java.util.HashSet<>();
+        JSONArray oldEvents = before.optJSONArray("events");
+        if (oldEvents != null) for (int i = 0; i < oldEvents.length(); i++) {
+            JSONObject event = oldEvents.optJSONObject(i);
+            if (event == null) continue;
+            String id = event.optString("id");
+            previous.add(id);
+            JSONObject current = find(after.optJSONArray("events"), id);
+            JSONObject medicine = find(after.optJSONArray("medicines"), event.optString("medId"));
+            boolean rated = false;
+            JSONArray feedback = after.optJSONArray("feedback");
+            if (feedback != null) for (int j = 0; j < feedback.length(); j++) {
+                JSONObject rating = feedback.optJSONObject(j);
+                if (rating != null && id.equals(rating.optString("eventId"))) rated = true;
+            }
+            if (current == null || medicine == null || !medicine.optBoolean("feedbackEnabled", false) || rated) {
+                keys.add("feedback:" + id);
+            }
+        }
+        JSONArray events = after.optJSONArray("events");
+        if (events == null) return keys;
+        for (int i = 0; i < events.length(); i++) {
+            JSONObject event = events.optJSONObject(i);
+            if (event == null || previous.contains(event.optString("id"))) continue;
+            keys.add("med:" + event.optString("medId"));
+            String packId = event.optString("packId");
+            JSONArray alarms = after.optJSONArray("alarms");
+            if (!packId.isEmpty() && alarms != null) for (int j = 0; j < alarms.length(); j++) {
+                JSONObject alarm = alarms.optJSONObject(j);
+                if (alarm != null && packId.equals(alarm.optString("packId"))) keys.add("pack:" + alarm.optString("id"));
+            }
+        }
+        return keys;
+    }
+
+    static void cancelDisplayed(Context context, java.util.Set<String> keys) {
+        NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        for (String key : keys) manager.cancel(key.hashCode());
+    }
+
+    static void notify(Context context, JSONObject state, String key, boolean safety) throws JSONException {
+        boolean pack = key.startsWith("pack:");
+        boolean feedback = key.startsWith("feedback:");
+        JSONObject item = pack ? find(state.optJSONArray("alarms"), key.substring(5))
+                : feedback ? find(state.optJSONArray("events"), key.substring(9))
+                : key.startsWith("med:") ? find(state.optJSONArray("medicines"), key.substring(4)) : null;
+        if (item == null) return;
+        JSONObject named = pack ? find(state.optJSONArray("packs"), item.optString("packId")) : item;
+        if (named == null) return;
+        String title = feedback ? "איך ההרגשה עכשיו?" : pack ? "שעון לחבילה" : "תזכורת לנטילת תרופה";
+        String name = feedback ? named.optString("medName") : named.optString("name");
+        String body = safety ? "יש לבדוק את אזהרת הבטיחות לפני הרישום: " + name : name;
+        boolean fullScreen = pack && item.optBoolean("alarmClock", true);
+        Notification.Builder builder = new Notification.Builder(context, fullScreen ? CHANNEL_PACK : CHANNEL_MED)
+                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentTitle(title).setContentText(body)
+                .setAutoCancel(true).setCategory(fullScreen ? Notification.CATEGORY_ALARM : Notification.CATEGORY_REMINDER)
+                .setContentIntent(open(context, key));
+        String token = null;
+        if (!feedback && !safety) {
+            token = UUID.randomUUID().toString();
+            JSONObject tokens = new JSONObject(Store.prefs(context).getString("notificationTokens", "{}"));
+            tokens.put(key, token);
+            if (!Store.prefs(context).edit().putString("notificationTokens", tokens.toString()).commit()) {
+                throw new IllegalStateException("Unable to save notification state");
+            }
+            int minutes = Math.max(1, Math.min(1440, state.optJSONObject("settings") == null ? 15 : state.optJSONObject("settings").optInt("snoozeMinutes", 15)));
+            builder.addAction(new Notification.Action.Builder(null, "לקחתי", broadcast(context, ACTION_TAKE, key, token)).build());
+            builder.addAction(new Notification.Action.Builder(null, "בעוד " + minutes + " דקות", broadcast(context, ACTION_SNOOZE, key, token)).build());
+        }
+        if (fullScreen && !safety) builder.setFullScreenIntent(openAlarm(context, key, token), true);
+        try {
+            ((NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE)).notify(key.hashCode(), builder.build());
+        } catch (SecurityException error) {
+            Log.e("MerhavAlarm", "Notification permission missing", error);
+        }
+    }
+}
