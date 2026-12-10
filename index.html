@@ -7,7 +7,7 @@
   <meta name="description" content="מעקב אישי ופשוט אחר תרופות, זמני נטילה והרגשה. הנתונים נשמרים במכשיר בלבד.">
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=11">
+  <link rel="stylesheet" href="./style.css?v=12">
   <title>מרווח — מעקב תרופות אישי</title>
 </head>
 <body>
@@ -76,8 +76,8 @@
         <button type="button" data-period="month">חודשי · 30 יום</button>
       </div>
       <section class="stat-card"><h2>נטילות לאורך זמן</h2><div id="intake-chart" class="chart" role="img"></div></section>
-      <section class="stat-card"><h2>שימוש לפי תרופה</h2><details class="stats-filter"><summary>בחירת תרופות לגרף</summary><div id="medicine-filter" class="medicine-filter"></div></details><div id="medicine-stats" class="bar-list"></div></section>
-      <section class="stat-card"><h2>הרגשה אחרי נטילה</h2><div id="mood-stats" class="mood-summary"></div><div id="mood-chart" class="chart mood-chart" role="img"></div></section>
+      <section class="stat-card"><h2>שימוש לפי תרופה</h2><details class="stats-filter" id="usage-filter"><summary>בחירת תרופות לגרף</summary><div id="medicine-filter" class="medicine-filter"></div></details><div id="medicine-stats" class="bar-list"></div></section>
+      <section class="stat-card"><h2>הרגשה אחרי נטילה</h2><details class="stats-filter" id="mood-filter-details"><summary>בחירת תרופות לגרף ההרגשה</summary><div id="mood-filter" class="medicine-filter"></div></details><div id="mood-stats" class="mood-summary"></div><div id="mood-chart" class="mood-chart" role="group" aria-label="ממוצע הרגשה לפי תרופה ויום"></div></section>
     </section>
 
     <section class="view" id="view-alarms" aria-labelledby="alarms-title">
@@ -94,15 +94,16 @@
 
     <section class="view" id="view-settings" aria-labelledby="settings-title">
       <div class="page-heading"><p class="eyebrow">בשליטה שלך</p><h1 id="settings-title">הגדרות</h1><p class="subtle">העדפות האפליקציה נשמרות במכשיר.</p></div>
+      <div class="segmented settings-tabs" role="group" aria-label="סוג ההגדרות">
+        <button type="button" class="selected" data-settings-panel="app" aria-pressed="true">הגדרות אפליקציה</button>
+        <button type="button" data-settings-panel="medicines" aria-pressed="false">הגדרות תרופות</button>
+        <button type="button" data-settings-panel="timing" aria-pressed="false">זמנים והתראות</button>
+      </div>
+      <div data-settings-section="app">
       <section class="settings-card">
         <h2>מראה האפליקציה</h2>
         <div class="field"><label for="appearance">מצב תצוגה</label><select id="appearance"><option value="system">לפי המכשיר</option><option value="light">בהיר</option><option value="dark">כהה</option></select></div>
         <div class="field appearance-color"><label for="accent-color">צבע נושא</label><select id="accent-color"><option value="green">ירוק מרווה</option><option value="blue">כחול</option><option value="purple">סגול</option><option value="berry">פטל</option></select></div>
-      </section>
-      <section class="settings-card">
-        <h2>מקור ברירת מחדל לנטילות</h2>
-        <p class="subtle">נטילות מהתראות וווידג׳טים משתמשות בברירת המחדל. במסך היום ניתן לבחור מקור אחר לנטילה.</p>
-        <div class="field"><label for="default-source">מלאי ברירת מחדל</label><select id="default-source"><option value="home">בית</option><option value="bag">תיק</option></select></div>
       </section>
       <section class="settings-card">
         <h2>איך לפנות אליי?</h2>
@@ -114,9 +115,16 @@
         </div>
       </section>
       <section class="settings-card">
-        <div class="settings-row"><div><h2>תזכורות והתראות</h2><p class="subtle" id="reminder-description">באתר התראות פועלות כשהאפליקציה פתוחה בלבד. בגרסת Android יש לאשר התראות ותזמון מדויק.</p></div><button class="secondary-button" type="button" data-action="notifications">הפעלת התראות</button></div>
-        <div class="field snooze-setting"><label for="snooze-minutes">משך דחייה (דקות)</label><input id="snooze-minutes" type="number" min="1" max="1440" step="1" value="15"><button class="secondary-button" type="button" data-action="save-snooze">שמירה</button></div>
-        <div class="field snooze-setting"><label for="timer-hours">משך התראת טיימר ברירת מחדל (שעות)</label><input id="timer-hours" type="number" min="0.5" max="168" step="0.5" value="8"><button class="secondary-button" type="button" data-action="save-timer-hours">שמירה</button><span class="form-hint">ההתראה תוסר אוטומטית בסוף הזמן או בלחיצה על ביטול. ניתן להגדיר זמן אחר לכל תרופה.</span></div>
+        <h2>הנתונים שלך</h2>
+        <p class="subtle">המידע נשמר מקומית בלבד. אפשר לייצא גיבוי או לייבא גיבוי קודם.</p>
+        <div class="settings-actions"><button class="secondary-button" type="button" data-action="export">ייצוא גיבוי</button><button class="secondary-button" type="button" data-action="import">ייבוא גיבוי</button><input id="import-file" type="file" accept="application/json" hidden></div>
+      </section>
+      </div>
+      <div data-settings-section="medicines" hidden>
+      <section class="settings-card">
+        <h2>מקור ברירת מחדל לנטילות</h2>
+        <p class="subtle">נטילות מהתראות וווידג׳טים משתמשות בברירת המחדל. במסך היום ניתן לבחור מקור אחר לנטילה.</p>
+        <div class="field"><label for="default-source">מלאי ברירת מחדל</label><select id="default-source"><option value="home">בית</option><option value="bag">תיק</option></select></div>
       </section>
       <section class="settings-card">
         <h2>קטגוריות וחבילות</h2>
@@ -128,11 +136,15 @@
         <p class="subtle">תרופות בארכיון אינן פעילות. אפשר לשחזר או למחוק אותן.</p>
         <div id="archived-medicines" class="category-rules"></div>
       </section>
+      </div>
+      <div data-settings-section="timing" hidden>
       <section class="settings-card">
-        <h2>הנתונים שלך</h2>
-        <p class="subtle">המידע נשמר מקומית בלבד. אפשר לייצא גיבוי או לייבא גיבוי קודם.</p>
-        <div class="settings-actions"><button class="secondary-button" type="button" data-action="export">ייצוא גיבוי</button><button class="secondary-button" type="button" data-action="import">ייבוא גיבוי</button><input id="import-file" type="file" accept="application/json" hidden></div>
+        <div class="settings-row"><div><h2>תזכורות והתראות</h2><p class="subtle" id="reminder-description">באתר התראות פועלות כשהאפליקציה פתוחה בלבד. בגרסת Android יש לאשר התראות ותזמון מדויק.</p></div><button class="secondary-button" type="button" data-action="notifications">הפעלת התראות</button></div>
+        <div class="field snooze-setting"><label for="snooze-minutes">משך דחייה (דקות)</label><input id="snooze-minutes" type="number" min="1" max="1440" step="1" value="15"><button class="secondary-button" type="button" data-action="save-snooze">שמירה</button></div>
+        <div class="field snooze-setting"><label for="timer-hours">משך התראת טיימר ברירת מחדל (שעות)</label><input id="timer-hours" type="number" min="0.5" max="168" step="0.5" value="8"><button class="secondary-button" type="button" data-action="save-timer-hours">שמירה</button><span class="form-hint">ההתראה תוסר אוטומטית בסוף הזמן או בלחיצה על ביטול. ניתן להגדיר זמן אחר לכל תרופה.</span></div>
       </section>
+      <section class="settings-card"><h2>שעוני החבילות</h2><button class="secondary-button" type="button" data-view="alarms">ניהול שעות ותזכורות לחבילות</button></section>
+      </div>
       <p class="disclaimer">הכלי נועד לתיעוד בלבד ואינו מחליף ייעוץ רפואי. יש לפעול לפי הוראות הרופא/ה והעלון לצרכן.</p>
     </section>
     <section class="view" id="view-groups" aria-labelledby="groups-title">
@@ -154,7 +166,7 @@
 
   <dialog id="modal" class="modal"><div id="modal-content"></div></dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="./inventory.js?v=11" defer></script>
-  <script src="./app.js?v=11" defer></script>
+  <script src="./inventory.js?v=12" defer></script>
+  <script src="./app.js?v=12" defer></script>
 </body>
 </html>

@@ -49,6 +49,7 @@ function loadState() {
 let state = loadState();
 let activePeriod = 'week';
 let hiddenGraphMedicines = new Set();
+let hiddenMoodMedicines = new Set();
 let currentSource = state.settings.stockSource === 'bag' ? 'bag' : 'home';
 let toastTimer;
 let reminderTimer;
@@ -188,6 +189,10 @@ function ruleFor(medicine) {
   return state.categoryRules[categoryName(medicine)] || { minHours: Number(medicine.minHours) || 0, maxPerDay: Number(medicine.maxPerDay) || 0 };
 }
 
+function blockHours(medicine, rule) {
+  return Math.max(0, Number(medicine?.blockHours ?? rule.minHours) || 0);
+}
+
 function categoryEvents(category, since = 0) {
   const medicineIds = new Set(state.medicines.filter(medicine => categoryName(medicine) === category).map(medicine => medicine.id));
   const existingIds = new Set(state.medicines.map(medicine => medicine.id));
@@ -201,7 +206,11 @@ function medicationStatus(medicine) {
   const events = categoryEvents(category);
   const dailyEvents = events.filter(event => event.time >= startOfDay());
   const latest = events.reduce((max, event) => Math.max(max, event.time), 0);
-  const waitUntil = latest + Math.max(0, Number(rule.minHours) || 0) * 3600000;
+  const waitUntil = events.reduce((max, event) => {
+    const med = state.medicines.find(item => item.id === event.medId);
+    const hours = med ? blockHours(med, rule) : Math.max(0, Number(event.deletedMedBlockHours ?? rule.minHours) || 0);
+    return Math.max(max, event.time + hours * 3600000);
+  }, 0);
   const max = Math.max(0, Number(rule.maxPerDay) || 0);
   const reason = max && dailyEvents.length >= max
     ? `המכסה היומית לקטגוריה „${category}” נוצלה (${dailyEvents.length}/${max}).`
@@ -388,7 +397,7 @@ function renderGroupSettings() {
     ? categories.map(category => {
       const meds = state.medicines.filter(medicine => categoryName(medicine) === category);
       const rule = ruleFor(meds[0]);
-      return `<div class="category-settings" data-category="${escapeHTML(category)}"><strong>${escapeHTML(category)}</strong><label class="pack-choice"><input type="checkbox" class="progress-category" ${selected.includes(category) ? 'checked' : ''}> הצגת מונה נטילות במסך הבית</label><div class="field"><label>מרווח מינימלי בקטגוריה (שעות)<input class="category-hours" type="number" min="0" max="168" step="0.5" value="${escapeHTML(rule.minHours || 0)}"></label></div><div class="field"><label>מקסימום נטילות ביום<input class="category-max" type="number" min="0" max="100" step="1" value="${escapeHTML(rule.maxPerDay || 0)}"></label><span class="form-hint">0 = ללא מגבלה; הכלל משותף לכל תרופות הקטגוריה.</span></div><button class="secondary-button" type="button" data-action="save-category">שמירת כללי הקטגוריה</button></div>`;
+      return `<div class="category-settings" data-category="${escapeHTML(category)}"><strong>${escapeHTML(category)}</strong><label class="pack-choice"><input type="checkbox" class="progress-category" ${selected.includes(category) ? 'checked' : ''}> הצגת מונה נטילות במסך הבית</label><div class="field"><label>זמן חסימה ברירת מחדל לקטגוריה (שעות)<input class="category-hours" type="number" min="0" max="168" step="0.5" value="${escapeHTML(rule.minHours || 0)}"></label><span class="form-hint">חל על תרופות שלא הוגדר להן זמן חסימה אישי.</span></div><div class="field"><label>מקסימום נטילות ביום<input class="category-max" type="number" min="0" max="100" step="1" value="${escapeHTML(rule.maxPerDay || 0)}"></label><span class="form-hint">0 = ללא מגבלה; הכלל משותף לכל תרופות הקטגוריה.</span></div><button class="secondary-button" type="button" data-action="save-category">שמירת כללי הקטגוריה</button></div>`;
     }).join('')
     : `<div class="empty-state">הקטגוריות וכללי הבטיחות יופיעו כאן לאחר הוספת תרופות.</div>`;
   document.querySelector('#pack-settings').innerHTML = state.packs.length
@@ -402,7 +411,9 @@ function renderStats() {
     const date = new Date();
     date.setDate(date.getDate() - (count - index - 1));
     const start = startOfDay(date);
-    return { start, label: activePeriod === 'week' ? new Intl.DateTimeFormat('he-IL', { weekday: 'short' }).format(date) : `${date.getDate()}`, events: state.events.filter(event => event.time >= start && event.time < start + 86400000) };
+    date.setDate(date.getDate() + 1);
+    const end = startOfDay(date);
+    return { start, end, label: activePeriod === 'week' ? new Intl.DateTimeFormat('he-IL', { weekday: 'short' }).format(new Date(start)) : `${new Date(start).getDate()}`, events: state.events.filter(event => event.time >= start && event.time < end) };
   });
   const max = Math.max(1, ...days.map(day => day.events.length));
   document.querySelector('#intake-chart').innerHTML = days.map(day => `<div class="chart-column" aria-label="${formatDate(day.start, { day: 'numeric', month: 'long' })}: ${day.events.length} נטילות"><span class="chart-value">${day.events.length || ''}</span><div class="chart-bar" style="height:${Math.max(3, day.events.length / max * 95)}px"></div><span class="chart-label">${escapeHTML(day.label)}</span></div>`).join('');
@@ -415,15 +426,27 @@ function renderStats() {
   document.querySelector('#medicine-stats').innerHTML = byMed.length
     ? byMed.map(item => `<div class="bar-row"><span>${escapeHTML(item.name)}</span><div class="bar-track"><div class="bar-fill" style="width:${item.count / maxMed * 100}%"></div></div><strong>${item.count}</strong></div>`).join('')
     : `<div class="empty-state">${graphMedicines.size ? 'בחרו תרופות להצגה בגרף.' : 'הנתונים יוצגו כאן לאחר רישום נטילות.'}</div>`;
-  const cutoff = startOfDay(new Date(Date.now() - (count - 1) * 86400000));
-  const feedback = state.feedback.filter(item => item.time >= cutoff);
-  const average = feedback.length ? feedback.reduce((sum, item) => sum + item.rating, 0) / feedback.length : 0;
-  document.querySelector('#mood-stats').textContent = feedback.length ? `ממוצע ${average.toFixed(1)} מתוך 5 · ${feedback.length} דירוגים בתקופה` : 'עדיין אין דירוגי הרגשה לתקופה הזו.';
-  document.querySelector('#mood-chart').innerHTML = days.map(day => {
-    const ratings = state.feedback.filter(item => item.time >= day.start && item.time < day.start + 86400000);
-    const mood = ratings.length ? ratings.reduce((sum, item) => sum + item.rating, 0) / ratings.length : 0;
-    return `<div class="chart-column" aria-label="${escapeHTML(day.label)}: ${mood ? `ממוצע ${mood.toFixed(1)}` : 'אין דירוג'}"><span class="chart-value">${mood ? mood.toFixed(1) : ''}</span><div class="chart-bar" style="height:${mood ? mood / 5 * 75 : 3}px"></div><span class="chart-label">${escapeHTML(day.label)}</span></div>`;
-  }).join('');
+  const moodMedicines = [...graphMedicines].map(([id, name], index) => ({ id, name, color: `hsl(${Math.round(index * 137.508) % 360} 55% 45%)` }));
+  document.querySelector('#mood-filter').innerHTML = moodMedicines.map(med =>
+    `<label><input type="checkbox" class="mood-medicine" value="${escapeHTML(med.id)}" ${hiddenMoodMedicines.has(med.id) ? '' : 'checked'}> ${escapeHTML(med.name)}</label>`).join('') || '<span class="subtle">אין תרופות לבחירה.</span>';
+  const eventMedicines = new Map(state.events.map(event => [event.id, event.medId]));
+  const selectedMoods = moodMedicines.filter(med => !hiddenMoodMedicines.has(med.id));
+  const feedback = state.feedback.filter(item => item.time >= days[0].start && item.time <= Date.now() && eventMedicines.has(item.eventId));
+  document.querySelector('#mood-stats').innerHTML = selectedMoods.length ? selectedMoods.map(med => {
+    const ratings = feedback.filter(item => eventMedicines.get(item.eventId) === med.id);
+    const average = ratings.length ? ratings.reduce((sum, item) => sum + Number(item.rating), 0) / ratings.length : 0;
+    return `<div class="mood-legend"><span class="mood-swatch" style="background:${med.color}"></span><strong>${escapeHTML(med.name)}</strong><span>${ratings.length ? `ממוצע ${average.toFixed(1)} מתוך 5 · ${ratings.length} דירוגים` : 'אין דירוגים בתקופה'}</span></div>`;
+  }).join('') : 'בחרו תרופות להצגה בגרף.';
+  document.querySelector('#mood-chart').innerHTML = selectedMoods.length ? days.map(day => {
+    const bars = selectedMoods.map(med => {
+      const ratings = feedback.filter(item => item.time >= day.start && item.time < day.end && eventMedicines.get(item.eventId) === med.id);
+      if (!ratings.length) return '<span class="mood-bar-empty"></span>';
+      const average = ratings.reduce((sum, item) => sum + Number(item.rating), 0) / ratings.length;
+      const label = `${formatDate(day.start, { day: 'numeric', month: 'long' })} · ${med.name}: ${average.toFixed(1)} מתוך 5`;
+      return `<span class="mood-bar" style="height:${average / 5 * 100}%;background:${med.color}" title="${escapeHTML(label)}" aria-label="${escapeHTML(label)}"></span>`;
+    }).join('');
+    return `<div class="mood-day"><div class="mood-bars">${bars}</div><span class="chart-label">${escapeHTML(day.label)}</span></div>`;
+  }).join('') : '';
 }
 
 function render() {
@@ -534,7 +557,8 @@ function medicationForm(medicine = null) {
     <div class="field"><label for="med-timer-hours">משך התראת טיימר לתרופה (שעות)</label><input id="med-timer-hours" name="timerHours" type="number" min="0.5" max="168" step="0.5" value="${escapeHTML(medicine?.timerHours ?? '')}" placeholder="ריק = ברירת המחדל בהגדרות"><span class="form-hint">רלוונטי לתרופה מסוג טיימר; התצוגה ביומן אינה תלויה במשך ההתראה.</span></div>
     <div class="field"><label for="med-category">קטגוריה *</label><select id="med-category" name="categoryChoice" required><option value="" ${category ? '' : 'selected'} disabled>בחירת קטגוריה</option>${categories.map((item, index) => `<option value="existing:${index}" ${item === category ? 'selected' : ''}>${escapeHTML(item)}</option>`).join('')}<option value="new">＋ קטגוריה נוספת</option></select><span class="form-hint">כללים באותה קטגוריה משותפים לכל התרופות בה.</span></div>
     <div class="field" id="new-category-field" hidden><label for="med-new-category">שם הקטגוריה החדשה *</label><input id="med-new-category" name="newCategory" maxlength="50" placeholder="למשל: משככי כאבים" disabled></div>
-    <p class="form-hint">מרווחים ומכסת נטילות לקטגוריה מוגדרים במסך „קטגוריות וחבילות”.</p>
+    <div class="field"><label for="med-block-hours">זמן חסימת הקטגוריה אחרי נטילת התרופה (שעות)</label><input id="med-block-hours" name="blockHours" type="number" min="0" max="168" step="0.5" value="${escapeHTML(medicine?.blockHours ?? '')}" placeholder="ריק = ברירת המחדל של הקטגוריה"><span class="form-hint">0 = ללא חסימה מתרופה זו. שינוי ההגדרה משפיע גם על נטילות קודמות.</span></div>
+    <p class="form-hint">ברירת המחדל לחסימה והמכסה היומית מוגדרות במסך „קטגוריות וחבילות”.</p>
     <div class="field"><label for="med-reminder">שעת תזכורת יומית (לתרופה קבועה)</label><input id="med-reminder" name="reminderTime" type="time" value="${escapeHTML(medicine?.reminderTime || '')}"><span class="form-hint">ב-Android התזכורת מתוזמנת גם כשהאפליקציה סגורה, בכפוף להרשאות.</span></div>
     <label class="pack-choice"><input type="checkbox" name="feedbackEnabled" ${medicine?.feedbackEnabled ? 'checked' : ''}> לשאול על ההרגשה 45 דקות לאחר נטילה</label>
     <p class="form-hint">מלאי הבית והתיק מוגדרים במסך „מלאי”.</p>
@@ -564,6 +588,7 @@ function medicationForm(medicine = null) {
       type: data.type, category: newCategory, minHours: Number(rule.minHours) || 0,
       maxPerDay: Number(rule.maxPerDay) || 0, quantity: Number(data.quantity) || 1,
       reminderTime: data.reminderTime, feedbackEnabled: data.feedbackEnabled === 'on',
+      blockHours: data.blockHours === '' ? null : Number(data.blockHours),
       timerHours: data.timerHours === '' ? null : Number(data.timerHours),
       inventory: medicine ? Inventory.ensure(medicine) : undefined,
       stock: medicine?.stock, threshold: medicine?.threshold
@@ -675,10 +700,9 @@ function recordIntakes(medicines, packName = '', allowOverride = false, alarmId 
   for (const [category, group] of Object.entries(grouped)) {
     if (group.length < 2) continue;
     const rule = state.categoryRules[category] || ruleFor(group[0]);
-    const latest = categoryEvents(category).reduce((max, event) => Math.max(max, event.time), 0);
     const dailyCount = categoryEvents(category, startOfDay()).length;
-    if (Number(rule.minHours) > 0) {
-      blocked.push({ med: group[0], status: { reason: `בחבילה יש כמה תרופות מקטגוריית „${category}”, ולכן מרווח הנטילה לא נשמר${latest ? ` (נותרו ${formatDuration(latest + Number(rule.minHours) * 3600000 - now)})` : ''}.` } });
+    if (group.some(med => blockHours(med, rule) > 0)) {
+      blocked.push({ med: group[0], status: { reason: `בחבילה יש כמה תרופות מקטגוריית „${category}”, ולפחות אחת מהן חוסמת את הקטגוריה לאחר נטילתה.` } });
     } else if (Number(rule.maxPerDay) > 0 && dailyCount + group.length > Number(rule.maxPerDay)) {
       blocked.push({ med: group[0], status: { reason: `החבילה תחרוג מהמכסה היומית לקטגוריה „${category}” (${dailyCount + group.length}/${rule.maxPerDay}).` } });
     }
@@ -733,7 +757,10 @@ function undoEvent(id) {
 function deleteMedicine(id) {
   const med = state.medicines.find(item => item.id === id);
   if (!med || !confirm(`למחוק את ${med.name}? הגדרות התרופה והמלאי יימחקו, אך היסטוריית הנטילות תישמר ביומן.`)) return;
-  for (const event of state.events.filter(item => item.medId === id)) event.deletedMedSafetyCategory = categoryName(med);
+  for (const event of state.events.filter(item => item.medId === id)) {
+    event.deletedMedSafetyCategory = categoryName(med);
+    event.deletedMedBlockHours = med.blockHours ?? null;
+  }
   state.medicines = state.medicines.filter(item => item.id !== id);
   removeMedicineFromPacks(id);
   if (save()) { closeModal(); render(); showToast('התרופה נמחקה.'); }
@@ -916,6 +943,17 @@ document.addEventListener('click', event => {
   const target = event.target.closest('button');
   if (!target) return;
   if (target.dataset.view) return showView(target.dataset.view);
+  if (target.dataset.settingsPanel) {
+    document.querySelectorAll('[data-settings-panel]').forEach(button => {
+      const selected = button === target;
+      button.classList.toggle('selected', selected);
+      button.setAttribute('aria-pressed', String(selected));
+    });
+    document.querySelectorAll('[data-settings-section]').forEach(section => {
+      section.hidden = section.dataset.settingsSection !== target.dataset.settingsPanel;
+    });
+    return;
+  }
   if (target.dataset.period) {
     activePeriod = target.dataset.period;
     document.querySelectorAll('[data-period]').forEach(button => button.classList.toggle('selected', button === target));
@@ -1013,7 +1051,12 @@ document.addEventListener('change', event => {
   const target = event.target;
   if (target.classList.contains('graph-medicine')) {
     if (target.checked) hiddenGraphMedicines.delete(target.value); else hiddenGraphMedicines.add(target.value);
-    const filter = document.querySelector('.stats-filter');
+    const filter = document.querySelector('#usage-filter');
+    renderStats();
+    filter.open = true;
+  } else if (target.classList.contains('mood-medicine')) {
+    if (target.checked) hiddenMoodMedicines.delete(target.value); else hiddenMoodMedicines.add(target.value);
+    const filter = document.querySelector('#mood-filter-details');
     renderStats();
     filter.open = true;
   } else if (target.classList.contains('progress-category')) {

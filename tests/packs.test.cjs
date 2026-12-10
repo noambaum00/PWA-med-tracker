@@ -126,6 +126,86 @@ test('deleted medicines still count toward category safety rules', () => {
   assert.equal(vm.runInContext("medicationStatus(state.medicines[0]).allowed", context), false);
 });
 
+test('category blocking uses the longest remaining interval of the medicines taken', () => {
+  const context = app();
+  vm.runInContext(`
+    state.medicines = [
+      { id: 'a', type: 'regular', category: 'ק', blockHours: 6 },
+      { id: 'b', type: 'regular', category: 'ק', blockHours: 4 }
+    ];
+    state.categoryRules['ק'] = { minHours: 2, maxPerDay: 0 };
+    const now = Date.now();
+    state.events = [
+      { medId: 'a', time: now - 2 * 3600000 },
+      { medId: 'b', time: now - 1 * 3600000 }
+    ];
+  `, context);
+  assert.equal(vm.runInContext("medicationStatus(state.medicines[1]).waitUntil - state.events[0].time", context), 6 * 3600000);
+  vm.runInContext('state.medicines[0].blockHours = 2;', context);
+  assert.equal(vm.runInContext("medicationStatus(state.medicines[0]).waitUntil - state.events[1].time", context), 4 * 3600000);
+  vm.runInContext('state.medicines[1].blockHours = 0;', context);
+  assert.equal(vm.runInContext("medicationStatus(state.medicines[0]).allowed", context), true);
+  vm.runInContext('state.medicines[1].blockHours = null;', context);
+  assert.equal(vm.runInContext("medicationStatus(state.medicines[0]).allowed", context), false);
+});
+
+test('deleting a medicine preserves its individual category blocking duration', () => {
+  const context = app();
+  vm.runInContext(`
+    state.medicines = [
+      { id: 'a', name: 'בדיקה', category: 'ק', blockHours: 6 },
+      { id: 'b', name: 'אחרת', category: 'ק', blockHours: 0 }
+    ];
+    state.categoryRules['ק'] = { minHours: 1, maxPerDay: 0 };
+    state.events = [{ id: 'event', medId: 'a', time: Date.now() - 2 * 3600000 }];
+    deleteMedicine('a');
+  `, context);
+  assert.equal(vm.runInContext('state.events[0].deletedMedBlockHours', context), 6);
+  assert.equal(vm.runInContext('medicationStatus(state.medicines[0]).allowed', context), false);
+});
+
+test('a package checks individual blocking overrides instead of only the category default', () => {
+  const context = app();
+  vm.runInContext(`
+    state.medicines = [
+      { id: 'a', name: 'א', type: 'regular', category: 'ק', blockHours: 0 },
+      { id: 'b', name: 'ב', type: 'regular', category: 'ק', blockHours: 6 }
+    ];
+    state.categoryRules['ק'] = { minHours: 0, maxPerDay: 0 };
+    let safetyWarnings = 0;
+    showModal = () => { safetyWarnings++; };
+    recordIntakes(state.medicines);
+  `, context);
+  assert.equal(vm.runInContext('safetyWarnings', context), 1);
+  assert.equal(vm.runInContext('state.events.length', context), 0);
+  vm.runInContext("state.medicines[1].blockHours = 0; state.categoryRules['ק'].minHours = 4; recordIntakes(state.medicines);", context);
+  assert.equal(vm.runInContext('state.events.length', context), 2);
+});
+
+test('combined mood chart separates ratings and permits independent medicine selection', () => {
+  const context = app();
+  vm.runInContext(`
+    const nodes = {};
+    document.querySelector = selector => nodes[selector] ||= { innerHTML: '', textContent: '' };
+    state.medicines = [{ id: 'a', name: 'בדיקה א' }, { id: 'b', name: 'בדיקה ב' }];
+    state.events = [{ id: 'ea', medId: 'a', time: Date.now() }, { id: 'eb', medId: 'b', time: Date.now() }];
+    state.feedback = [{ eventId: 'ea', rating: 1, time: Date.now() }, { eventId: 'eb', rating: 5, time: Date.now() }];
+    renderStats();
+  `, context);
+  let summary = vm.runInContext("nodes['#mood-stats'].innerHTML", context);
+  assert.match(summary, /בדיקה א.*1\.0/);
+  assert.match(summary, /בדיקה ב.*5\.0/);
+  let chart = vm.runInContext("nodes['#mood-chart'].innerHTML", context);
+  assert.match(chart, /בדיקה א: 1\.0/);
+  assert.match(chart, /בדיקה ב: 5\.0/);
+  vm.runInContext("hiddenMoodMedicines.add('b'); renderStats();", context);
+  summary = vm.runInContext("nodes['#mood-stats'].innerHTML", context);
+  chart = vm.runInContext("nodes['#mood-chart'].innerHTML", context);
+  assert.match(summary, /בדיקה א/);
+  assert.doesNotMatch(summary, /בדיקה ב/);
+  assert.doesNotMatch(chart, /בדיקה ב/);
+});
+
 test('pack can be taken once per day even if all its events are undone', () => {
   const context = app();
   vm.runInContext(`

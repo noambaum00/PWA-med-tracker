@@ -19,6 +19,12 @@ public final class ReminderReceiver extends BroadcastReceiver {
         return category.isEmpty() ? "ללא קטגוריה" : category;
     }
 
+    private static double blockHours(JSONObject medicine, JSONObject rule) {
+        double fallback = Math.max(0, rule.optDouble("minHours", 0));
+        return medicine == null || medicine.isNull("blockHours")
+                ? fallback : Math.max(0, medicine.optDouble("blockHours", fallback));
+    }
+
     static ArrayList<JSONObject> medicines(JSONObject state, String key) {
         ArrayList<JSONObject> result = new ArrayList<>();
         JSONArray all = state.optJSONArray("medicines");
@@ -96,23 +102,28 @@ public final class ReminderReceiver extends BroadcastReceiver {
             if (first == null) return false;
             JSONObject rule = rules == null ? null : rules.optJSONObject(category);
             if (rule == null) rule = first;
-            double minHours = Math.max(0, rule.optDouble("minHours", 0));
             int maximum = Math.max(0, rule.optInt("maxPerDay", 0));
-            long latest = 0;
+            long waitUntil = 0;
             int today = 0;
             if (events != null) for (int i = 0; i < events.length(); i++) {
                 JSONObject event = events.optJSONObject(i);
-                if (event != null && (ids.contains(event.optString("medId"))
-                        || (ReminderScheduler.find(all, event.optString("medId")) == null
-                        && category.equals(event.optString("deletedMedSafetyCategory", event.optString("category")))))) {
+                if (event == null) continue;
+                JSONObject source = ReminderScheduler.find(all, event.optString("medId"));
+                if (ids.contains(event.optString("medId"))
+                        || (source == null && category.equals(event.optString("deletedMedSafetyCategory", event.optString("category"))))) {
                     long time = event.optLong("time", 0);
-                    latest = Math.max(latest, time);
+                    double hours = source != null ? blockHours(source, rule)
+                            : Math.max(0, event.optDouble("deletedMedBlockHours", rule.optDouble("minHours", 0)));
+                    if (time > 0) waitUntil = Math.max(waitUntil, time + Math.round(hours * 3600000));
                     if (time >= midnight.getTimeInMillis()) today++;
                 }
             }
+            boolean packageBlocks = false;
+            if (selectedCounts.get(category) > 1) for (JSONObject med : selected) {
+                if (category.equals(category(med)) && blockHours(med, rule) > 0) packageBlocks = true;
+            }
             if ((maximum > 0 && today + selectedCounts.get(category) > maximum)
-                    || (minHours > 0 && selectedCounts.get(category) > 1)
-                    || (latest > 0 && latest + minHours * 3600000 > now)) return false;
+                    || packageBlocks || waitUntil > now) return false;
         }
         return true;
     }
