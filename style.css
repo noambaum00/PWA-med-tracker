@@ -45,6 +45,7 @@ h2 { font-size: 19px; margin-bottom: 0; }
 .primary-button:hover { background: var(--green-dark); }
 .primary-button.compact { min-height: 40px; padding: 0 14px; font-size: 13px; }
 .secondary-button { min-height: 42px; padding: 0 14px; border: 1px solid var(--line); background: white; color: var(--green); }
+.danger-button { min-height: 42px; padding: 0 14px; border: 0; border-radius: 13px; background: var(--red); color: white; font-weight: 700; }
 .text-button { background: transparent; padding: 8px; color: var(--green); }
 .pack-list, .medicine-list, .log-list { display: grid; gap: 11px; }
 .pack-card, .medicine-card, .log-card, .stat-card, .settings-card { background: var(--white); border: 1px solid var(--line); border-radius: 18px; }
@@ -76,6 +77,7 @@ h2 { font-size: 19px; margin-bottom: 0; }
 .log-detail { color: var(--muted); font-size: 12px; margin-top: 3px; }
 .log-time { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .log-feedback { margin-top: 6px; color: var(--green); font-size: 12px; }
+.override-note { margin-top: 5px; color: var(--red); font-size: 11px; font-weight: 700; }
 .page-heading { padding: 7px 0 20px; }
 .page-heading h1 { margin-bottom: 7px; }
 .bottom-nav { position: fixed; bottom: 0; left: 0; right: 0; z-index: 5; min-height: calc(68px + env(safe-area-inset-bottom)); display: flex; justify-content: center; background: rgba(255,255,255,.96); border-top: 1px solid var(--line); padding: 7px 8px calc(7px + env(safe-area-inset-bottom)); backdrop-filter: blur(12px); }

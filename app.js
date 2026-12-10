@@ -27,6 +27,7 @@ let state = loadState();
 let activePeriod = 'week';
 let toastTimer;
 let reminderTimer;
+let pendingOverride = null;
 const modal = document.querySelector('#modal');
 
 function save() {
@@ -120,8 +121,11 @@ function showModal(title, body) {
 }
 
 function closeModal() {
+  pendingOverride = null;
   if (modal.open) modal.close();
 }
+
+modal.addEventListener('close', () => { pendingOverride = null; });
 
 function renderHome() {
   document.querySelector('#today-label').textContent = new Intl.DateTimeFormat('he-IL', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date());
@@ -180,7 +184,7 @@ function renderLogs() {
 
 function renderLogCard(event) {
   const mood = state.feedback.filter(item => item.eventId === event.id).sort((a, b) => b.time - a.time)[0];
-  return `<article class="log-card"><div class="log-main"><div class="log-title">${escapeHTML(event.medName)}</div><div class="log-detail">${escapeHTML(event.dose || '')}${event.packName ? ` · ${escapeHTML(event.packName)}` : ''}</div>${mood ? `<div class="log-feedback">${MOODS[mood.rating - 1]} ${mood.rating}/5${mood.note ? ` · ${escapeHTML(mood.note)}` : ''}</div>` : event.feedbackDue ? `<button class="text-button" type="button" data-action="feedback" data-id="${escapeHTML(event.id)}">＋ הוספת משוב</button>` : ''}</div><div class="log-time">${formatDate(event.time, { day: 'numeric', month: 'short' })}<br>${formatTime(event.time)}</div></article>`;
+  return `<article class="log-card"><div class="log-main"><div class="log-title">${escapeHTML(event.medName)}</div><div class="log-detail">${escapeHTML(event.dose || '')}${event.packName ? ` · ${escapeHTML(event.packName)}` : ''}</div>${event.override ? '<div class="override-note">בוצע למרות אזהרת בטיחות</div>' : ''}${mood ? `<div class="log-feedback">${MOODS[mood.rating - 1]} ${mood.rating}/5${mood.note ? ` · ${escapeHTML(mood.note)}` : ''}</div>` : event.feedbackDue ? `<button class="text-button" type="button" data-action="feedback" data-id="${escapeHTML(event.id)}">＋ הוספת משוב</button>` : ''}</div><div class="log-time">${formatDate(event.time, { day: 'numeric', month: 'short' })}<br>${formatTime(event.time)}</div></article>`;
 }
 
 function renderFeedbackPrompt() {
@@ -317,7 +321,7 @@ function packForm() {
   });
 }
 
-function recordIntakes(medicines, packName = '') {
+function recordIntakes(medicines, packName = '', allowOverride = false) {
   const now = Date.now();
   const blocked = medicines.map(med => ({ med, status: medicationStatus(med) })).filter(item => !item.status.allowed);
   const grouped = medicines.reduce((groups, med) => {
@@ -336,10 +340,12 @@ function recordIntakes(medicines, packName = '') {
       blocked.push({ med: group[0], status: { reason: `החבילה תחרוג מהמכסה היומית לקטגוריה „${category}” (${dailyCount + group.length}/${rule.maxPerDay}).` } });
     }
   }
-  if (blocked.length) {
-    showModal('בדיקת בטיחות', `<div class="form-grid"><div class="form-error">${blocked.map(item => escapeHTML(`${item.med.name}: ${item.status.reason}`)).join('<br>')}</div><p class="subtle">לא נרשמה נטילה ולא עודכן המלאי. אם יש ספק לגבי המינון, יש לפנות לרוקח/ת או לרופא/ה.</p><button class="secondary-button" type="button" data-action="close-modal">הבנתי</button></div>`);
+  if (blocked.length && !allowOverride) {
+    pendingOverride = { medIds: medicines.map(med => med.id), packName };
+    showModal('בדיקת בטיחות', `<div class="form-grid"><div class="form-error">${blocked.map(item => escapeHTML(`${item.med.name}: ${item.status.reason}`)).join('<br>')}</div><p class="subtle">הפעולה חורגת מהמגבלות שהוגדרו. האפליקציה אינה יכולה לקבוע אם חריגה בטוחה — יש להמשיך רק אם כך הונחית על ידי גורם רפואי.</p><div class="form-buttons"><button class="danger-button" type="button" data-action="force-take">עשה בכל זאת</button><button class="secondary-button" type="button" data-action="close-modal">ביטול</button></div></div>`);
     return;
   }
+  const wasOverride = blocked.length > 0;
   const groupId = crypto.randomUUID();
   for (const med of medicines) {
     const stockBefore = med.stock;
@@ -347,7 +353,8 @@ function recordIntakes(medicines, packName = '') {
     state.events.push({
       id: crypto.randomUUID(), groupId, medId: med.id, medName: med.name,
       dose: med.dose || 'מינון לא צוין', time: now, stockBefore,
-      packName: packName || '', feedbackDue: med.type === 'optional' ? now + 45 * 60000 : null
+      packName: packName || '', feedbackDue: med.type === 'optional' ? now + 45 * 60000 : null,
+      override: wasOverride
     });
   }
   if (save()) {
@@ -495,6 +502,13 @@ document.addEventListener('click', event => {
   } else if (action === 'take-pack') {
     const pack = state.packs.find(item => item.id === id);
     if (pack) recordIntakes(pack.medIds.map(medId => state.medicines.find(item => item.id === medId)).filter(Boolean), pack.name);
+  } else if (action === 'force-take') {
+    const pending = pendingOverride;
+    closeModal();
+    if (pending) {
+      const medicines = pending.medIds.map(medId => state.medicines.find(item => item.id === medId)).filter(Boolean);
+      if (medicines.length) recordIntakes(medicines, pending.packName, true);
+    }
   } else if (action === 'undo') undoLatest();
   else if (action === 'delete-med') deleteMedicine(id);
   else if (action === 'rate') addFeedback(id, target.dataset.rating);
