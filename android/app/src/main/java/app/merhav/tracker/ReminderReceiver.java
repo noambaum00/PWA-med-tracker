@@ -24,7 +24,7 @@ public final class ReminderReceiver extends BroadcastReceiver {
         JSONArray all = state.optJSONArray("medicines");
         if (key.startsWith("med:")) {
             JSONObject med = ReminderScheduler.find(all, key.substring(4));
-            if (med != null) result.add(med);
+            if (med != null && !med.optBoolean("archived")) result.add(med);
         } else if (key.startsWith("pack:")) {
             JSONObject alarm = ReminderScheduler.find(state.optJSONArray("alarms"), key.substring(5));
             if (alarm == null || !alarm.optBoolean("enabled")) return result;
@@ -32,7 +32,7 @@ public final class ReminderReceiver extends BroadcastReceiver {
             JSONArray ids = pack == null ? null : pack.optJSONArray("medIds");
             if (ids != null) for (int i = 0; i < ids.length(); i++) {
                 JSONObject med = ReminderScheduler.find(all, ids.optString(i));
-                if (med != null) result.add(med);
+                if (med != null && !med.optBoolean("archived")) result.add(med);
             }
         }
         return result;
@@ -102,7 +102,9 @@ public final class ReminderReceiver extends BroadcastReceiver {
             int today = 0;
             if (events != null) for (int i = 0; i < events.length(); i++) {
                 JSONObject event = events.optJSONObject(i);
-                if (event != null && ids.contains(event.optString("medId"))) {
+                if (event != null && (ids.contains(event.optString("medId"))
+                        || (ReminderScheduler.find(all, event.optString("medId")) == null
+                        && category.equals(event.optString("deletedMedSafetyCategory", event.optString("category")))))) {
                     long time = event.optLong("time", 0);
                     latest = Math.max(latest, time);
                     if (time >= midnight.getTimeInMillis()) today++;
@@ -232,7 +234,7 @@ public final class ReminderReceiver extends BroadcastReceiver {
                             JSONObject rating = feedback.optJSONObject(i);
                             if (rating != null && event.optString("id").equals(rating.optString("eventId"))) rated = true;
                         }
-                        if (event == null || event.optBoolean("feedbackNotified") || rated || med == null || !med.optBoolean("feedbackEnabled", false)) {
+                        if (event == null || event.optBoolean("feedbackNotified") || rated || med == null || med.optBoolean("archived") || !med.optBoolean("feedbackEnabled", false)) {
                             ReminderScheduler.reschedule(context, state);
                             return;
                         }

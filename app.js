@@ -93,7 +93,7 @@ function migratePackIntakes(data) {
 function syncPackSchedules() {
   const date = localDate();
   for (const pack of state.packs) {
-    const days = [...new Set(state.alarms.filter(alarm => alarm.packId === pack.id && alarm.enabled)
+    const days = [...new Set(state.alarms.filter(alarm => pack.medIds.length && alarm.packId === pack.id && alarm.enabled)
       .flatMap(alarm => Array.isArray(alarm.days) ? alarm.days : []))].sort();
     const previous = state.packSchedules.filter(item => item.packId === pack.id).sort((a, b) => b.from.localeCompare(a.from))[0];
     if (previous && previous.packName === pack.name && JSON.stringify(previous.days) === JSON.stringify(days)) continue;
@@ -155,6 +155,31 @@ function todayEvents() {
   return state.events.filter(event => event.time >= start).sort((a, b) => b.time - a.time);
 }
 
+function requiredProgress() {
+  const day = new Date();
+  const groupedIds = new Set(state.packs.flatMap(pack => pack.medIds));
+  const scheduledPacks = new Set(state.alarms
+    .filter(alarm => alarm.enabled && Array.isArray(alarm.days) && alarm.days.includes(day.getDay()))
+    .map(alarm => alarm.packId));
+  const regularIds = new Set(state.medicines.filter(med => !med.archived && med.type === 'regular').map(med => med.id));
+  const slots = state.packs.filter(pack => scheduledPacks.has(pack.id))
+    .flatMap(pack => [...new Set(pack.medIds)].filter(id => regularIds.has(id)).map(medId => ({ medId, packId: pack.id, taken: false })));
+  for (const medId of regularIds) {
+    if (!groupedIds.has(medId)) slots.push({ medId, packId: '', taken: false });
+  }
+  const events = state.events.filter(event => event.time >= startOfDay(day) && event.time <= day.getTime());
+  const counted = new Set();
+  for (const event of events.filter(item => item.packId)) {
+    const slot = slots.find(item => !item.taken && item.medId === event.medId && item.packId === event.packId);
+    if (slot) { slot.taken = true; counted.add(event); }
+  }
+  for (const event of events.filter(item => !counted.has(item))) {
+    const slot = slots.find(item => !item.taken && item.medId === event.medId && (!event.packId || !item.packId));
+    if (slot) slot.taken = true;
+  }
+  return { taken: slots.filter(slot => slot.taken).length, required: slots.length };
+}
+
 function categoryName(medicine) {
   return (medicine.category || 'ללא קטגוריה').trim() || 'ללא קטגוריה';
 }
@@ -165,7 +190,9 @@ function ruleFor(medicine) {
 
 function categoryEvents(category, since = 0) {
   const medicineIds = new Set(state.medicines.filter(medicine => categoryName(medicine) === category).map(medicine => medicine.id));
-  return state.events.filter(event => medicineIds.has(event.medId) && event.time >= since);
+  const existingIds = new Set(state.medicines.map(medicine => medicine.id));
+  return state.events.filter(event => event.time >= since && (medicineIds.has(event.medId)
+    || (!existingIds.has(event.medId) && (event.deletedMedSafetyCategory || event.category) === category)));
 }
 
 function medicationStatus(medicine) {
@@ -224,7 +251,8 @@ function renderHome() {
   document.querySelector('#today-label').textContent = new Intl.DateTimeFormat('he-IL', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date());
   const today = todayEvents();
   const medForEvent = event => state.medicines.find(med => med.id === event.medId);
-  document.querySelector('#progress-value').textContent = String(today.filter(event => (event.medType || medForEvent(event)?.type) === 'regular').length);
+  const progress = requiredProgress();
+  document.querySelector('#progress-value').textContent = `${progress.taken}/${progress.required}`;
   const selectedCategories = Array.isArray(state.settings.progressCategories) ? state.settings.progressCategories : [];
   document.querySelector('#category-progress').innerHTML = selectedCategories.map(category => {
     const count = today.filter(event => (event.category || (medForEvent(event) && categoryName(medForEvent(event)))) === category).length;
@@ -262,8 +290,8 @@ function renderHome() {
     const members = pack.medIds.map(id => state.medicines.find(med => med.id === id)).filter(Boolean);
     return members.length ? `<details class="medicine-group"><summary>${escapeHTML(pack.name)} · ${members.length} תרופות</summary><div class="medicine-list">${members.map(medicineCard).join('')}</div></details>` : '';
   }).join('');
-  const individual = state.medicines.filter(medicine => !groupedIds.has(medicine.id));
-  medicines.innerHTML = state.medicines.length
+  const individual = state.medicines.filter(medicine => !medicine.archived && !groupedIds.has(medicine.id));
+  medicines.innerHTML = state.medicines.some(medicine => !medicine.archived)
     ? grouped + individual.map(medicineCard).join('')
     : `<div class="empty-state"><strong>נתחיל בקטן</strong>הוסיפו תרופה כדי להתחיל לעקוב.</div>`;
   renderLogs();
@@ -271,7 +299,7 @@ function renderHome() {
   document.querySelector('#intake-source').value = currentSource;
 
   const alert = document.querySelector('#safety-notice');
-  const blocks = state.medicines.map(medicationStatus).filter(status => !status.allowed);
+  const blocks = state.medicines.filter(med => !med.archived).map(medicationStatus).filter(status => !status.allowed);
   const permissions = nativeApp ? JSON.parse(nativeApp.permissionStatus()) : null;
   const missingPermission = permissions && (!permissions.notifications || !permissions.exact);
   alert.hidden = blocks.length === 0 && !missingPermission;
@@ -324,7 +352,7 @@ function updateLogTimers() {
   });
 }
 function renderFeedbackPrompt() {
-  const pending = state.events.filter(event => event.feedbackDue && state.medicines.some(med => med.id === event.medId && med.feedbackEnabled === true) && !state.feedback.some(item => item.eventId === event.id) && Date.now() >= event.feedbackDue);
+  const pending = state.events.filter(event => event.feedbackDue && state.medicines.some(med => med.id === event.medId && !med.archived && med.feedbackEnabled === true) && !state.feedback.some(item => item.eventId === event.id) && Date.now() >= event.feedbackDue);
   const prompt = document.querySelector('#feedback-prompt');
   if (!pending.length) {
     prompt.hidden = true;
@@ -343,6 +371,10 @@ function renderSettings() {
   document.querySelector('#default-source').value = state.settings.stockSource || 'home';
   document.querySelector('#snooze-minutes').value = state.settings.snoozeMinutes || 15;
   document.querySelector('#timer-hours').value = state.settings.timerHours ?? 8;
+  const archived = state.medicines.filter(med => med.archived);
+  document.querySelector('#archived-medicines').innerHTML = archived.length
+    ? archived.map(med => `<div class="category-rule"><strong>${escapeHTML(med.name)}</strong><div class="settings-actions"><button class="secondary-button" type="button" data-action="restore-med" data-id="${escapeHTML(med.id)}">שחזור</button><button class="small-button danger" type="button" data-action="delete-med" data-id="${escapeHTML(med.id)}">מחיקה</button></div></div>`).join('')
+    : '<div class="empty-state">אין תרופות בארכיון.</div>';
   if (nativeApp) {
     const permissions = JSON.parse(nativeApp.permissionStatus());
     document.querySelector('#reminder-description').textContent = `התראות: ${permissions.notifications ? 'מאושרות' : 'לא מאושרות'} · תזמון מדויק: ${permissions.exact ? 'מאושר' : 'לא מאושר'} · מסך מלא: ${permissions.fullScreen ? 'מאושר' : 'לא מאושר'}. יש ללחוץ על הפעלת התראות כדי לאשר הרשאות חסרות.`;
@@ -424,7 +456,8 @@ function showView(name) {
 
 function renderInventory() {
   const list = document.querySelector('#inventory-list');
-  list.innerHTML = state.medicines.length ? state.medicines.map(med => {
+  const active = state.medicines.filter(med => !med.archived);
+  list.innerHTML = active.length ? active.map(med => {
     const inventory = Inventory.ensure(med);
     const home = Inventory.total(med, 'home');
     const bag = Inventory.total(med, 'bag');
@@ -505,7 +538,7 @@ function medicationForm(medicine = null) {
     <div class="field"><label for="med-reminder">שעת תזכורת יומית (לתרופה קבועה)</label><input id="med-reminder" name="reminderTime" type="time" value="${escapeHTML(medicine?.reminderTime || '')}"><span class="form-hint">ב-Android התזכורת מתוזמנת גם כשהאפליקציה סגורה, בכפוף להרשאות.</span></div>
     <label class="pack-choice"><input type="checkbox" name="feedbackEnabled" ${medicine?.feedbackEnabled ? 'checked' : ''}> לשאול על ההרגשה 45 דקות לאחר נטילה</label>
     <p class="form-hint">מלאי הבית והתיק מוגדרים במסך „מלאי”.</p>
-    ${medicine ? `<button class="small-button danger" type="button" data-action="delete-med" data-id="${escapeHTML(medicine.id)}">מחיקת התרופה</button>` : ''}
+    ${medicine ? `<div class="settings-actions"><button class="secondary-button" type="button" data-action="archive-med" data-id="${escapeHTML(medicine.id)}">העברה לארכיון</button><button class="small-button danger" type="button" data-action="delete-med" data-id="${escapeHTML(medicine.id)}">מחיקת התרופה</button></div>` : ''}
     <div class="form-buttons"><button class="primary-button" type="submit">שמירה</button><button class="secondary-button" type="button" data-action="close-modal">ביטול</button></div>
   </form>`);
   document.querySelector('#medicine-form').addEventListener('submit', event => {
@@ -592,7 +625,8 @@ function alarmForm(alarm = null, forPackId = '') {
 }
 
 function packForm(pack = null) {
-  if (!state.medicines.length) {
+  const active = state.medicines.filter(med => !med.archived);
+  if (!active.length && !pack) {
     showToast('יש להוסיף תרופות לפני יצירת חבילה.');
     return;
   }
@@ -601,7 +635,7 @@ function packForm(pack = null) {
   const scheduleFields = hasSchedule
     ? `<div class="field"><strong>שעות והתראות</strong>${schedules.map(alarm => `<div class="category-rule"><span>${escapeHTML(alarm.time)} · ${alarm.enabled ? 'פעיל' : 'כבוי'} · ${alarm.days.map(day => DAY_NAMES[day]).join(' ')}</span><button class="secondary-button" type="button" data-action="edit-alarm" data-id="${escapeHTML(alarm.id)}">עריכה</button></div>`).join('')}<button class="secondary-button" type="button" data-action="add-pack-alarm" data-id="${escapeHTML(pack.id)}">＋ שעת נטילה נוספת</button><span class="form-hint">לפני עריכת השעות יש לשמור שינויים בשם או בתרופות.</span></div>`
     : `<div class="field"><label for="pack-time">שעת נטילה *</label><input id="pack-time" name="time" type="time" required value="08:00"></div><div class="field"><label>ימי נטילה</label><div class="alarm-days">${DAY_NAMES.map((day, index) => `<label><input type="checkbox" name="days" value="${index}" checked> ${day}</label>`).join('')}</div></div><label class="pack-choice"><input type="checkbox" name="notificationEnabled" checked> התראה רגילה</label><label class="pack-choice"><input type="checkbox" name="alarmClock"> שעון מעורר במסך מלא</label>`;
-  showModal(pack ? 'הגדרות חבילה' : 'חבילת נטילה חדשה', `<form id="pack-form" class="form-grid"><div class="field"><label for="pack-name">שם החבילה *</label><input id="pack-name" name="name" required maxlength="50" placeholder="למשל: תרופות בוקר" value="${escapeHTML(pack?.name || '')}"></div><div class="field"><label>בחירת תרופות</label>${state.medicines.map(med => `<label class="pack-choice"><input type="checkbox" name="medIds" value="${escapeHTML(med.id)}" ${pack?.medIds.includes(med.id) ? 'checked' : ''}> ${escapeHTML(med.name)} · ${escapeHTML(med.dose || 'מינון לא צוין')}</label>`).join('')}</div>${scheduleFields}<div class="form-buttons"><button class="primary-button" type="submit">שמירת חבילה</button><button class="secondary-button" type="button" data-action="close-modal">ביטול</button></div></form>`);
+  showModal(pack ? 'הגדרות חבילה' : 'חבילת נטילה חדשה', `<form id="pack-form" class="form-grid"><div class="field"><label for="pack-name">שם החבילה *</label><input id="pack-name" name="name" required maxlength="50" placeholder="למשל: תרופות בוקר" value="${escapeHTML(pack?.name || '')}"></div><div class="field"><label>בחירת תרופות</label>${active.map(med => `<label class="pack-choice"><input type="checkbox" name="medIds" value="${escapeHTML(med.id)}" ${pack?.medIds.includes(med.id) ? 'checked' : ''}> ${escapeHTML(med.name)} · ${escapeHTML(med.dose || 'מינון לא צוין')}</label>`).join('')}</div>${scheduleFields}${pack ? `<button class="small-button danger" type="button" data-action="delete-pack" data-id="${escapeHTML(pack.id)}">מחיקת החבילה</button>` : ''}<div class="form-buttons"><button class="primary-button" type="submit">שמירת חבילה</button><button class="secondary-button" type="button" data-action="close-modal">ביטול</button></div></form>`);
   document.querySelector('#pack-form').addEventListener('submit', event => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -622,6 +656,7 @@ function packForm(pack = null) {
 
 function recordIntakes(medicines, packName = '', allowOverride = false, alarmId = '', packId = '', source = currentSource) {
   if (!medicines.length) { showToast('אין תרופות בחבילה.'); return; }
+  if (medicines.some(med => med.archived)) { showToast('לא ניתן לרשום נטילה של תרופה בארכיון.'); return; }
   if (packId && packTakenToday(packId)) { showToast('החבילה כבר נלקחה היום. אפשר לרשום תרופה בנפרד.'); return; }
   const now = Date.now();
   const blocked = medicines.map(med => ({ med, status: medicationStatus(med) })).filter(item => !item.status.allowed);
@@ -697,10 +732,54 @@ function undoEvent(id) {
 
 function deleteMedicine(id) {
   const med = state.medicines.find(item => item.id === id);
-  if (!med || !confirm(`למחוק את ${med.name}? היסטוריית הנטילות תישמר ביומן.`)) return;
+  if (!med || !confirm(`למחוק את ${med.name}? הגדרות התרופה והמלאי יימחקו, אך היסטוריית הנטילות תישמר ביומן.`)) return;
+  for (const event of state.events.filter(item => item.medId === id)) event.deletedMedSafetyCategory = categoryName(med);
   state.medicines = state.medicines.filter(item => item.id !== id);
-  state.packs = state.packs.map(pack => ({ ...pack, medIds: pack.medIds.filter(medId => medId !== id) }));
+  removeMedicineFromPacks(id);
   if (save()) { closeModal(); render(); showToast('התרופה נמחקה.'); }
+}
+
+function removeMedicineFromPacks(id) {
+  state.packs = state.packs.map(pack => ({ ...pack, medIds: pack.medIds.filter(medId => medId !== id) }));
+  delete state.snoozes[id];
+  delete state.nativeSnoozes[`med:${id}`];
+  for (const alarm of state.alarms) {
+    const pack = state.packs.find(item => item.id === alarm.packId);
+    if (pack && !pack.medIds.length) {
+      delete state.snoozes[`pack:${alarm.id}`];
+      delete state.nativeSnoozes[`pack:${alarm.id}`];
+    }
+  }
+}
+
+function archiveMedicine(id) {
+  const med = state.medicines.find(item => item.id === id && !item.archived);
+  if (!med || !confirm(`להעביר את ${med.name} לארכיון? התרופה תוסר מהחבילות והתזכורות יופסקו. שחזור לא יחזיר אותה לחבילות.`)) return;
+  med.archived = true;
+  removeMedicineFromPacks(id);
+  if (save()) { closeModal(); render(); showToast('התרופה הועברה לארכיון.'); }
+}
+
+function restoreMedicine(id) {
+  const med = state.medicines.find(item => item.id === id && item.archived);
+  if (!med) return;
+  med.archived = false;
+  if (save()) { render(); showToast('התרופה שוחזרה; יש להוסיף אותה מחדש לחבילות לפי הצורך.'); }
+}
+
+function deletePack(id) {
+  const pack = state.packs.find(item => item.id === id);
+  if (!pack || !confirm(`למחוק את החבילה ${pack.name} ואת השעונים שלה? התרופות וההיסטוריה יישמרו, ותזכורות עצמאיות שהוגדרו לתרופות עשויות להתחדש.`)) return;
+  for (const alarm of state.alarms.filter(item => item.packId === id)) {
+    delete state.snoozes[`pack:${alarm.id}`];
+    delete state.nativeSnoozes[`pack:${alarm.id}`];
+  }
+  state.alarms = state.alarms.filter(item => item.packId !== id);
+  state.packs = state.packs.filter(item => item.id !== id);
+  const date = localDate();
+  state.packSchedules = state.packSchedules.filter(item => item.packId !== id || item.from !== date);
+  state.packSchedules.push({ packId: id, packName: pack.name, from: date, days: [] });
+  if (save()) { closeModal(); render(); showToast('החבילה נמחקה.'); }
 }
 
 function addFeedback(eventId, rating) {
@@ -746,7 +825,7 @@ function checkReminders() {
   if (nativeApp) { renderFeedbackPrompt(); return; }
   const now = Date.now();
   for (const event of state.events) {
-    if (event.feedbackDue && state.medicines.some(med => med.id === event.medId && med.feedbackEnabled === true) && !event.feedbackNotified && now >= event.feedbackDue && !state.feedback.some(item => item.eventId === event.id)) {
+    if (event.feedbackDue && state.medicines.some(med => med.id === event.medId && !med.archived && med.feedbackEnabled === true) && !event.feedbackNotified && now >= event.feedbackDue && !state.feedback.some(item => item.eventId === event.id)) {
       event.feedbackNotified = true;
       if (state.settings.reminders && 'Notification' in window && Notification.permission === 'granted') {
         const question = state.settings.gender === 'feminine' ? 'איך את מרגישה עכשיו?' : state.settings.gender === 'masculine' ? 'איך אתה מרגיש עכשיו?' : 'איך ההרגשה עכשיו?';
@@ -754,7 +833,25 @@ function checkReminders() {
       }
     }
   }
+  for (const alarm of state.alarms) {
+    const pack = state.packs.find(item => item.id === alarm.packId);
+    if (!pack || !pack.medIds.length || !alarm.enabled || packTakenToday(pack.id) || (alarm.notificationEnabled === false && alarm.alarmClock === false)) continue;
+    const snoozeKey = `pack:${alarm.id}`;
+    const snoozeUntil = state.snoozes[snoozeKey] || 0;
+    const nowDate = new Date();
+    const [hour, minute] = (alarm.time || '').split(':').map(Number);
+    const scheduled = new Date();
+    scheduled.setHours(hour, minute, 0, 0);
+    const due = snoozeUntil && snoozeUntil <= now;
+    const onTime = !snoozeUntil && alarm.days.includes(nowDate.getDay()) && now >= scheduled.getTime() && now < scheduled.getTime() + 60000;
+    if (due || onTime) {
+      state.snoozes[snoozeKey] = now + 60 * 60000;
+      if (!modal.open) showModal('תזכורת לחבילה', `<div class="form-grid"><p><strong>${escapeHTML(pack.name)}</strong></p><div class="form-buttons"><button class="primary-button" type="button" data-action="take-alarm" data-id="${escapeHTML(alarm.id)}">לקחתי</button><button class="secondary-button" type="button" data-action="snooze-alarm" data-id="${escapeHTML(alarm.id)}">תזכורת בעוד ${Number(state.settings.snoozeMinutes) || 15} דקות</button></div></div>`);
+      if (state.settings.reminders && 'Notification' in window && Notification.permission === 'granted') new Notification('תזכורת לחבילה', { body: pack.name });
+    }
+  }
   for (const med of state.medicines) {
+    if (med.archived) continue;
     if (state.packs.some(pack => pack.medIds.includes(med.id))) continue;
     const snoozeUntil = state.snoozes[med.id] || 0;
     const due = snoozeUntil && snoozeUntil <= now;
@@ -762,23 +859,6 @@ function checkReminders() {
       delete state.snoozes[med.id];
       remind(med);
       continue;
-    }
-    for (const alarm of state.alarms) {
-      const pack = state.packs.find(item => item.id === alarm.packId);
-      if (!pack || !alarm.enabled || packTakenToday(pack.id) || (alarm.notificationEnabled === false && alarm.alarmClock === false)) continue;
-      const snoozeKey = `pack:${alarm.id}`;
-      const snoozeUntil = state.snoozes[snoozeKey] || 0;
-      const nowDate = new Date();
-      const [hour, minute] = (alarm.time || '').split(':').map(Number);
-      const scheduled = new Date();
-      scheduled.setHours(hour, minute, 0, 0);
-      const due = snoozeUntil && snoozeUntil <= now;
-      const onTime = !snoozeUntil && alarm.days.includes(nowDate.getDay()) && now >= scheduled.getTime() && now < scheduled.getTime() + 60000;
-      if (due || onTime) {
-        state.snoozes[snoozeKey] = now + 60 * 60000;
-        if (!modal.open) showModal('תזכורת לחבילה', `<div class="form-grid"><p><strong>${escapeHTML(pack.name)}</strong></p><div class="form-buttons"><button class="primary-button" type="button" data-action="take-alarm" data-id="${escapeHTML(alarm.id)}">לקחתי</button><button class="secondary-button" type="button" data-action="snooze-alarm" data-id="${escapeHTML(alarm.id)}">תזכורת בעוד ${Number(state.settings.snoozeMinutes) || 15} דקות</button></div></div>`);
-        if (state.settings.reminders && 'Notification' in window && Notification.permission === 'granted') new Notification('תזכורת לחבילה', { body: pack.name });
-      }
     }
     if (med.type !== 'regular' || !med.reminderTime || snoozeUntil > now) continue;
     const [hour, minute] = med.reminderTime.split(':').map(Number);
@@ -917,6 +997,9 @@ document.addEventListener('click', event => {
   } else if (action === 'undo-event') undoEvent(id);
   else if (action === 'load-history') { historyExpanded = true; renderLogs(); }
   else if (action === 'delete-med') deleteMedicine(id);
+  else if (action === 'archive-med') archiveMedicine(id);
+  else if (action === 'restore-med') restoreMedicine(id);
+  else if (action === 'delete-pack') deletePack(id);
   else if (action === 'rate') addFeedback(id, target.dataset.rating);
   else if (action === 'feedback') promptFeedback(id);
   else if (action === 'snooze') snooze(id);
@@ -996,7 +1079,7 @@ window.merhavNativeResume = function (kind, id) {
   if (kind) currentSource = state.settings.stockSource === 'bag' ? 'bag' : 'home';
   const sourceSelect = `<div class="field"><label for="modal-source">מלאי לנטילה</label><select class="modal-source" id="modal-source"><option value="home" ${currentSource === 'home' ? 'selected' : ''}>בית</option><option value="bag" ${currentSource === 'bag' ? 'selected' : ''}>תיק</option></select></div>`;
   if ((kind === 'med' || kind === 'widget-med') && id) {
-    const med = state.medicines.find(item => item.id === id);
+    const med = state.medicines.find(item => item.id === id && !item.archived);
     if (med) {
       closeModal();
       showModal('תזכורת לנטילה', `<div class="form-grid"><p><strong>${escapeHTML(med.name)}</strong> · ${escapeHTML(med.dose || '')}</p>${sourceSelect}<div class="form-buttons"><button class="primary-button" type="button" data-action="take-med" data-id="${escapeHTML(med.id)}">לקחתי</button>${kind === 'med' ? `<button class="secondary-button" type="button" data-action="snooze" data-id="${escapeHTML(med.id)}">תזכורת בעוד ${Number(state.settings.snoozeMinutes) || 15} דקות</button>` : ''}</div></div>`);
@@ -1015,7 +1098,7 @@ window.merhavNativeResume = function (kind, id) {
   else if (kind === 'history') { showView('history'); }
   else if (kind === 'feedback' && id) {
     const event = state.events.find(item => item.id === id);
-    if (event && state.medicines.some(med => med.id === event.medId && med.feedbackEnabled === true) && !state.feedback.some(item => item.eventId === id)) promptFeedback(id);
+    if (event && state.medicines.some(med => med.id === event.medId && !med.archived && med.feedbackEnabled === true) && !state.feedback.some(item => item.eventId === id)) promptFeedback(id);
     else showToast('תזכורת המשוב כבר אינה פעילה.');
   }
 };

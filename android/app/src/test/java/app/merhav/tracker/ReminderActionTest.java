@@ -111,6 +111,36 @@ public class ReminderActionTest {
         assertEquals(due, new JSONObject(Store.prefs(context).getString("scheduledTimes", "{}")).getLong("med:a"));
     }
 
+    @Test public void archivedMedicineStopsRemindersAndEmptyPackCannotFire() throws Exception {
+        JSONObject before = state(0);
+        before.getJSONArray("medicines").getJSONObject(0).put("reminderTime", "08:00").put("feedbackEnabled", true);
+        before.getJSONArray("events").put(new JSONObject().put("id", "event").put("medId", "a")
+                .put("feedbackDue", System.currentTimeMillis() + 60000));
+        before.getJSONArray("packs").put(new JSONObject().put("id", "p").put("medIds", new JSONArray().put("a")));
+        before.getJSONArray("alarms").put(new JSONObject().put("id", "alarm").put("packId", "p").put("enabled", true)
+                .put("time", "08:00").put("days", new JSONArray().put(0).put(1).put(2).put(3).put(4).put(5).put(6)));
+        JSONObject after = new JSONObject(before.toString());
+        after.getJSONArray("medicines").getJSONObject(0).put("archived", true);
+        after.getJSONArray("packs").getJSONObject(0).put("medIds", new JSONArray());
+        assertTrue(ReminderScheduler.invalidatedNotifications(before, after).contains("pack:alarm"));
+        assertTrue(ReminderScheduler.invalidatedNotifications(before, after).contains("feedback:event"));
+        ReminderScheduler.reschedule(context, after);
+        JSONObject times = new JSONObject(Store.prefs(context).getString("scheduledTimes", "{}"));
+        assertFalse(times.has("med:a"));
+        assertFalse(times.has("pack:alarm"));
+        assertFalse(times.has("feedback:event"));
+        assertFalse(ReminderScheduler.exists(after, "med:a"));
+        assertFalse(ReminderScheduler.exists(after, "pack:alarm"));
+        assertTrue(ReminderReceiver.medicines(after, "med:a").isEmpty());
+    }
+
+    @Test public void deletedMedicineIntakeStillBlocksCategoryLimit() throws Exception {
+        JSONObject state = state(1);
+        state.getJSONArray("events").put(new JSONObject().put("id", "event").put("medId", "deleted")
+                .put("deletedMedSafetyCategory", "קבוצה").put("time", System.currentTimeMillis()));
+        assertFalse(ReminderReceiver.safe(state, ReminderReceiver.medicines(state, "med:a"), System.currentTimeMillis()));
+    }
+
     @Test public void dueReminderSurvivesEditsButIsNotRepeatedAfterDelivery() throws Exception {
         JSONObject state = state(0);
         state.getJSONArray("medicines").getJSONObject(0).put("reminderTime", "08:00");

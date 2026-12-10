@@ -66,7 +66,7 @@ public abstract class Widgets extends AppWidgetProvider {
             int count = 0;
             if (medicines != null) for (int i = 0; i < medicines.length(); i++) {
                 JSONObject medicine = medicines.optJSONObject(i);
-                if (medicine == null) continue;
+                if (medicine == null || medicine.optBoolean("archived")) continue;
                 for (String source : new String[]{"home", "bag"}) if (Inventory.low(medicine, source)) {
                     count++;
                     if (count <= 4) addRow(context, view, medicine.optString("name") + " · "
@@ -84,7 +84,7 @@ public abstract class Widgets extends AppWidgetProvider {
             for (int i = 0; i < selected.length(); i++) {
                 String itemId = selected.optString(i);
                 JSONObject item = ReminderScheduler.find(pack ? state.optJSONArray("packs") : medicines, itemId);
-                if (item != null) {
+                if (item != null && (pack || !item.optBoolean("archived"))) {
                     addRow(context, view, "＋ " + item.optString("name"), (pack ? "widget-pack:" : "widget-med:") + itemId, false);
                     shown++;
                 }

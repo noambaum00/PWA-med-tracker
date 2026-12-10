@@ -7,7 +7,7 @@ const crypto = require('node:crypto');
 
 function app() {
   const context = vm.createContext({
-    window: {}, crypto, structuredClone, console, Date, Intl, setTimeout, clearTimeout,
+    window: {}, crypto, structuredClone, console, Date, Intl, setTimeout, clearTimeout, confirm: () => true,
     localStorage: { getItem: () => null, setItem: () => {} },
     document: { querySelector: () => ({ open: false, addEventListener() {} }) }
   });
@@ -15,9 +15,116 @@ function app() {
   vm.runInContext(fs.readFileSync(path.join(root, 'inventory.js'), 'utf8'), context);
   const source = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
   vm.runInContext(source.slice(0, source.indexOf("\ndocument.addEventListener('click'")), context);
-  vm.runInContext("save = () => true; render = () => {}; checkReminders = () => {}; showToast = () => {};", context);
+  vm.runInContext("const realCheckReminders = checkReminders; save = () => true; render = () => {}; checkReminders = () => {}; showToast = () => {}; closeModal = () => {};", context);
   return context;
 }
+
+test('required progress counts scheduled pack slots and independent regular medicines without double counting', () => {
+  const context = app();
+  vm.runInContext(`
+    const day = new Date().getDay();
+    state.medicines = [
+      { id: 'a', type: 'regular' }, { id: 'b', type: 'regular' },
+      { id: 'solo', type: 'regular' }, { id: 'optional', type: 'optional' },
+      { id: 'archived', type: 'regular', archived: true }
+    ];
+    state.packs = [
+      { id: 'p1', medIds: ['a', 'b', 'optional'] },
+      { id: 'p2', medIds: ['a'] },
+      { id: 'later', medIds: ['b'] }
+    ];
+    state.alarms = [
+      { packId: 'p1', enabled: true, days: [day] },
+      { packId: 'p1', enabled: true, days: [day] },
+      { packId: 'p2', enabled: true, days: [day] },
+      { packId: 'later', enabled: true, days: [(day + 1) % 7] }
+    ];
+    state.events = [
+      { id: 'single', medId: 'a', time: Date.now() - 3 },
+      { id: 'packed', medId: 'a', packId: 'p1', time: Date.now() - 2 },
+      { id: 'repeat', medId: 'a', packId: 'p1', time: Date.now() - 1 },
+      { id: 'sos', medId: 'optional', time: Date.now() },
+      { id: 'future', medId: 'solo', time: Date.now() + 86400000 }
+    ];
+  `, context);
+  assert.equal(vm.runInContext('requiredProgress().required', context), 4);
+  assert.equal(vm.runInContext('requiredProgress().taken', context), 2);
+  vm.runInContext("state.events = state.events.filter(event => event.id !== 'single');", context);
+  assert.equal(vm.runInContext('requiredProgress().taken', context), 1);
+});
+
+test('web package reminder works without independent medicines and only fires once', () => {
+  const context = app();
+  vm.runInContext(`
+    const now = new Date();
+    state.medicines = [{ id: 'a', type: 'regular' }];
+    state.packs = [{ id: 'p', name: 'בדיקה', medIds: ['a'] }];
+    state.alarms = [{ id: 'alarm', packId: 'p', enabled: true, days: [now.getDay()],
+      time: String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0'),
+      notificationEnabled: true, alarmClock: false }];
+    let messages = 0;
+    showModal = () => { messages++; };
+    renderFeedbackPrompt = () => {};
+    realCheckReminders(); realCheckReminders();
+  `, context);
+  assert.equal(vm.runInContext('messages', context), 1);
+});
+
+test('archiving removes medicine from packs, preserves history and allows independent restoration', () => {
+  const context = app();
+  vm.runInContext(`
+    state.medicines = [{ id: 'a', name: 'בדיקה', type: 'regular', stock: 5 }];
+    state.packs = [{ id: 'p', name: 'בדיקה', medIds: ['a'] }];
+    state.alarms = [{ id: 'alarm', packId: 'p', enabled: true, days: [new Date().getDay()] }];
+    state.events = [{ id: 'event', medId: 'a', time: Date.now() }];
+    state.snoozes = { a: 10, 'pack:alarm': 10 };
+    state.nativeSnoozes = { 'med:a': 10, 'pack:alarm': 10 };
+    archiveMedicine('a');
+    syncPackSchedules();
+  `, context);
+  assert.equal(vm.runInContext('state.medicines[0].archived', context), true);
+  assert.equal(vm.runInContext('state.packs[0].medIds.length', context), 0);
+  assert.equal(vm.runInContext('state.events.length', context), 1);
+  assert.equal(vm.runInContext('state.packSchedules[0].days.length', context), 0);
+  assert.equal(vm.runInContext('Object.keys(state.snoozes).length + Object.keys(state.nativeSnoozes).length', context), 0);
+  vm.runInContext("restoreMedicine('a');", context);
+  assert.equal(vm.runInContext('state.medicines[0].archived', context), false);
+  assert.equal(vm.runInContext('state.packs[0].medIds.length', context), 0);
+});
+
+test('deleting a pack preserves past history but stops future missed-pack entries', () => {
+  const context = app();
+  vm.runInContext(`
+    const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1);
+    state.medicines = [{ id: 'a', name: 'בדיקה', type: 'regular' }];
+    state.packs = [{ id: 'p', name: 'בדיקה', medIds: ['a'] }];
+    state.alarms = [{ id: 'alarm', packId: 'p', enabled: true, days: [0,1,2,3,4,5,6] }];
+    state.packSchedules = [{ packId: 'p', packName: 'בדיקה', from: localDate(yesterday), days: [0,1,2,3,4,5,6] }];
+    state.events = [{ id: 'event', medId: 'a', packId: 'p', time: Date.now() }];
+    state.nativeSnoozes['pack:alarm'] = Date.now();
+    deletePack('p');
+  `, context);
+  assert.equal(vm.runInContext('state.packs.length + state.alarms.length', context), 0);
+  assert.equal(vm.runInContext('state.medicines.length + state.events.length', context), 2);
+  assert.equal(vm.runInContext('missedPacks().length', context), 1);
+  assert.equal(vm.runInContext("state.packSchedules.find(item => item.from === localDate()).days.length", context), 0);
+  assert.equal(vm.runInContext("Object.keys(state.nativeSnoozes).length", context), 0);
+  assert.equal(vm.runInContext('requiredProgress().taken', context), 1);
+});
+
+test('deleted medicines still count toward category safety rules', () => {
+  const context = app();
+  vm.runInContext(`
+    state.medicines = [
+      { id: 'a', name: 'בדיקה', type: 'regular', category: 'ק' },
+      { id: 'b', name: 'אחרת', type: 'regular', category: 'ק' }
+    ];
+    state.categoryRules['ק'] = { minHours: 0, maxPerDay: 1 };
+    state.events = [{ id: 'event', medId: 'a', time: Date.now() }];
+    deleteMedicine('a');
+  `, context);
+  assert.equal(vm.runInContext("medicationStatus(state.medicines[0]).allowed", context), false);
+});
 
 test('pack can be taken once per day even if all its events are undone', () => {
   const context = app();

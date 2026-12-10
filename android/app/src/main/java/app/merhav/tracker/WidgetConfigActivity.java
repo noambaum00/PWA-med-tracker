@@ -33,7 +33,7 @@ public final class WidgetConfigActivity extends Activity {
             ArrayList<String> names = new ArrayList<>();
             if (items != null) for (int i = 0; i < items.length(); i++) {
                 JSONObject item = items.optJSONObject(i);
-                if (item != null) { ids.add(item.optString("id")); names.add(item.optString("name")); }
+                if (item != null && (pack || !item.optBoolean("archived"))) { ids.add(item.optString("id")); names.add(item.optString("name")); }
             }
             if (ids.isEmpty()) {
                 new AlertDialog.Builder(this).setMessage(pack ? "יש להוסיף חבילה באפליקציה לפני הוספת הווידג׳ט." : "יש להוסיף תרופות באפליקציה לפני הוספת הווידג׳ט.")

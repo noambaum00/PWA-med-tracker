@@ -7,7 +7,7 @@
   <meta name="description" content="מעקב אישי ופשוט אחר תרופות, זמני נטילה והרגשה. הנתונים נשמרים במכשיר בלבד.">
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=10">
+  <link rel="stylesheet" href="./style.css?v=11">
   <title>מרווח — מעקב תרופות אישי</title>
 </head>
 <body>
@@ -28,7 +28,7 @@
           <p class="subtle">מעקב עדין, בלי לחץ. הנתונים נשארים אצלך.</p>
         </div>
         <div class="day-progress" aria-label="התקדמות יומית">
-          <span id="progress-value">0/0</span>
+          <span id="progress-value" dir="ltr">0/0</span>
           <small>נטילות חובה</small>
         </div>
       </div>
@@ -124,6 +124,11 @@
         <button class="secondary-button" type="button" data-view="groups">פתיחת הגדרות קטגוריות וחבילות</button>
       </section>
       <section class="settings-card">
+        <h2>ארכיון תרופות</h2>
+        <p class="subtle">תרופות בארכיון אינן פעילות. אפשר לשחזר או למחוק אותן.</p>
+        <div id="archived-medicines" class="category-rules"></div>
+      </section>
+      <section class="settings-card">
         <h2>הנתונים שלך</h2>
         <p class="subtle">המידע נשמר מקומית בלבד. אפשר לייצא גיבוי או לייבא גיבוי קודם.</p>
         <div class="settings-actions"><button class="secondary-button" type="button" data-action="export">ייצוא גיבוי</button><button class="secondary-button" type="button" data-action="import">ייבוא גיבוי</button><input id="import-file" type="file" accept="application/json" hidden></div>
@@ -149,7 +154,7 @@
 
   <dialog id="modal" class="modal"><div id="modal-content"></div></dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="./inventory.js?v=10" defer></script>
-  <script src="./app.js?v=10" defer></script>
+  <script src="./inventory.js?v=11" defer></script>
+  <script src="./app.js?v=11" defer></script>
 </body>
 </html>
