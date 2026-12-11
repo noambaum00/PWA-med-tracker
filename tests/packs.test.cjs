@@ -257,6 +257,28 @@ test('packs use independent quantities, inherit updated defaults, and undo the a
   assert.equal(vm.runInContext("Inventory.total(state.medicines[0], 'home')", context), 10);
 });
 
+test('the same medicine can be recorded in two packs with different quantities', () => {
+  const context = app();
+  vm.runInContext(`
+    state.medicines = [{ id: 'a', name: 'א', type: 'regular', category: 'א', quantity: 1, stock: 10 }];
+    state.packs = [
+      { id: 'morning', name: 'בוקר', medIds: ['a'], quantities: { a: 2 } },
+      { id: 'evening', name: 'ערב', medIds: ['a'], quantities: { a: 3 } }
+    ];
+    let warning = '';
+    showModal = (title, body) => { warning = body; };
+    recordIntakes(state.medicines, 'בוקר', false, '', 'morning');
+    recordIntakes(state.medicines, 'ערב', false, '', 'evening');
+  `, context);
+  assert.equal(vm.runInContext('state.events.length', context), 1);
+  assert.match(vm.runInContext('warning', context), /נטילה היום/);
+  vm.runInContext("recordIntakes(state.medicines, 'ערב', true, '', 'evening');", context);
+  assert.deepEqual(Array.from(vm.runInContext('state.events.map(event => event.quantity)', context)), [2, 3]);
+  assert.equal(vm.runInContext("Inventory.total(state.medicines[0], 'home')", context), 5);
+  vm.runInContext("undoEvent(state.events.find(event => event.packId === 'evening').id);", context);
+  assert.equal(vm.runInContext("Inventory.total(state.medicines[0], 'home')", context), 8);
+});
+
 test('pack quantity drives stock warning and override records the actual shortfall', () => {
   const context = app();
   vm.runInContext(`
