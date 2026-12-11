@@ -237,6 +237,78 @@ test('undo restores only the selected medicine and keeps the pack locked', () =>
   assert.equal(vm.runInContext("Boolean(packTakenToday('p'))", context), true);
 });
 
+test('packs use independent quantities, inherit updated defaults, and undo the actual stock debit', () => {
+  const context = app();
+  vm.runInContext(`
+    state.medicines = [{ id: 'a', name: 'א', type: 'regular', category: 'א', quantity: 1, stock: 10 }];
+    state.packs = [
+      { id: 'morning', name: 'בוקר', medIds: ['a'], quantities: { a: 2 } },
+      { id: 'evening', name: 'ערב', medIds: ['a'], quantities: { a: 3 } },
+      { id: 'legacy', name: 'רגילה', medIds: ['a'] }
+    ];
+    state.medicines[0].quantity = 4;
+    recordIntakes(state.medicines, 'בוקר', false, '', 'morning');
+  `, context);
+  assert.equal(vm.runInContext("intakeQuantity(state.medicines[0], state.packs[1])", context), 3);
+  assert.equal(vm.runInContext("intakeQuantity(state.medicines[0], state.packs[2])", context), 4);
+  assert.equal(vm.runInContext('state.events[0].quantity', context), 2);
+  assert.equal(vm.runInContext("Inventory.total(state.medicines[0], 'home')", context), 8);
+  vm.runInContext("state.packs[0].quantities.a = 5; undoEvent(state.events[0].id);", context);
+  assert.equal(vm.runInContext("Inventory.total(state.medicines[0], 'home')", context), 10);
+});
+
+test('pack quantity drives stock warning and override records the actual shortfall', () => {
+  const context = app();
+  vm.runInContext(`
+    state.medicines = [{ id: 'a', name: 'א', type: 'regular', quantity: 1, stock: 2 }];
+    state.packs = [{ id: 'p', name: 'בוקר', medIds: ['a'], quantities: { a: 3 } }];
+    let warning = '';
+    showModal = (title, body) => { warning = body; };
+    recordIntakes(state.medicines, 'בוקר', false, '', 'p');
+  `, context);
+  assert.match(vm.runInContext('warning', context), /3/);
+  assert.equal(vm.runInContext('state.events.length', context), 0);
+  vm.runInContext("recordIntakes(state.medicines, 'בוקר', true, '', 'p');", context);
+  assert.equal(vm.runInContext('state.events[0].quantity', context), 3);
+  assert.equal(vm.runInContext('state.events[0].stockChange.shortfall', context), 1);
+  assert.equal(vm.runInContext('state.events[0].stockChange.amount', context), 2);
+});
+
+test('invalid overrides cannot record a medication intake', () => {
+  const context = app();
+  vm.runInContext(`
+    state.medicines = [{ id: 'a', name: 'א', quantity: 1, stock: 5 }];
+    state.packs = [{ id: 'p', medIds: ['a'], quantities: { a: 0 } }];
+    let message = '';
+    showToast = text => { message = text; };
+    recordIntakes(state.medicines, '', false, '', 'p');
+  `, context);
+  assert.equal(vm.runInContext('state.events.length', context), 0);
+  assert.match(vm.runInContext('message', context), /אינה תקינה/);
+});
+
+test('import accepts old backups and rejects invalid pack quantities without replacing state', async () => {
+  const context = app();
+  await vm.runInContext(`importData({ text: async () => JSON.stringify({
+    medicines: [{ id: 'a', quantity: 2 }], events: [], packs: [{ id: 'p', medIds: ['a'] }]
+  }) })`, context);
+  assert.equal(vm.runInContext("intakeQuantity(state.medicines[0], state.packs[0])", context), 2);
+  await vm.runInContext(`importData({ text: async () => JSON.stringify({
+    medicines: [{ id: 'b' }], events: [], packs: [{ id: 'p', medIds: ['b'], quantities: { b: -1 } }]
+  }) })`, context);
+  assert.equal(vm.runInContext("state.medicines[0].id", context), 'a');
+});
+
+test('archiving removes the override so re-adding a medicine inherits its default', () => {
+  const context = app();
+  vm.runInContext(`
+    state.medicines = [{ id: 'a', name: 'א', quantity: 1 }];
+    state.packs = [{ id: 'p', medIds: ['a'], quantities: { a: 2 } }];
+    archiveMedicine('a');
+  `, context);
+  assert.equal(vm.runInContext("Object.hasOwn(state.packs[0].quantities, 'a')", context), false);
+});
+
 test('missed days use schedule history and never mark the current day', () => {
   const context = app();
   const result = vm.runInContext(`

@@ -186,6 +186,7 @@ h2 { font-size: 19px; margin-bottom: 0; }
 .modal::backdrop { background: #10251c8a; backdrop-filter: blur(3px); }
 .modal-inner { padding: 22px; max-height: 90dvh; overflow-y: auto; }
 .pack-choice { display: flex; align-items: center; gap: 9px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: #fbfcfa; font-size: 13px; }
+.pack-medicine { display: grid; gap: 8px; margin-top: 10px; }
 .pack-choice input { accent-color: var(--green); width: 18px; height: 18px; }
 .modal-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 17px; }
 .modal-heading h2 { font-size: 20px; }

@@ -173,6 +173,54 @@ public class ReminderActionTest {
         assertEquals("pack", events.getJSONObject(0).getString("packId"));
     }
 
+    @Test public void packageNotificationUsesOverrideForStockAndRecordedQuantity() throws Exception {
+        JSONObject state = state(0);
+        state.getJSONArray("packs").put(new JSONObject().put("id", "pack").put("name", "בוקר")
+                .put("medIds", new JSONArray().put("a")).put("quantities", new JSONObject().put("a", 3)));
+        state.getJSONArray("alarms").put(new JSONObject().put("id", "alarm").put("packId", "pack").put("enabled", true));
+        assertTrue(Store.write(context, state));
+        ReminderScheduler.notify(context, state, "pack:alarm", false);
+        String token = new JSONObject(Store.prefs(context).getString("notificationTokens", "{}")).getString("pack:alarm");
+        receiver.onReceive(context, new Intent(context, ReminderReceiver.class).setAction(ReminderScheduler.ACTION_TAKE)
+                .putExtra("key", "pack:alarm").putExtra("token", token));
+        JSONObject saved = Store.state(context);
+        assertEquals(2.0, Inventory.total(saved.getJSONArray("medicines").getJSONObject(0), "home"), 0.001);
+        assertEquals(3.0, saved.getJSONArray("events").getJSONObject(0).getDouble("quantity"), 0.001);
+    }
+
+    @Test public void packageOverrideShortagePreventsNotificationIntake() throws Exception {
+        JSONObject state = state(0);
+        state.getJSONArray("packs").put(new JSONObject().put("id", "pack").put("name", "בוקר")
+                .put("medIds", new JSONArray().put("a")).put("quantities", new JSONObject().put("a", 6)));
+        state.getJSONArray("alarms").put(new JSONObject().put("id", "alarm").put("packId", "pack").put("enabled", true));
+        assertTrue(Store.write(context, state));
+        ReminderScheduler.notify(context, state, "pack:alarm", false);
+        String token = new JSONObject(Store.prefs(context).getString("notificationTokens", "{}")).getString("pack:alarm");
+        receiver.onReceive(context, new Intent(context, ReminderReceiver.class).setAction(ReminderScheduler.ACTION_TAKE)
+                .putExtra("key", "pack:alarm").putExtra("token", token));
+        JSONObject saved = Store.state(context);
+        assertEquals(0, saved.getJSONArray("events").length());
+        assertEquals(5.0, Inventory.total(saved.getJSONArray("medicines").getJSONObject(0), "home"), 0.001);
+    }
+
+    @Test public void editingPackageQuantityInvalidatesOutstandingAction() throws Exception {
+        JSONObject before = state(0);
+        before.getJSONArray("packs").put(new JSONObject().put("id", "pack").put("medIds", new JSONArray().put("a")));
+        before.getJSONArray("alarms").put(new JSONObject().put("id", "alarm").put("packId", "pack").put("enabled", true));
+        JSONObject after = new JSONObject(before.toString());
+        after.getJSONArray("packs").getJSONObject(0).put("quantities", new JSONObject().put("a", 3));
+        assertTrue(ReminderScheduler.invalidatedNotifications(before, after).contains("pack:alarm"));
+    }
+
+    @Test public void editingInheritedQuantityInvalidatesPackageAction() throws Exception {
+        JSONObject before = state(0);
+        before.getJSONArray("packs").put(new JSONObject().put("id", "pack").put("medIds", new JSONArray().put("a")));
+        before.getJSONArray("alarms").put(new JSONObject().put("id", "alarm").put("packId", "pack").put("enabled", true));
+        JSONObject after = new JSONObject(before.toString());
+        after.getJSONArray("medicines").getJSONObject(0).put("quantity", 3);
+        assertTrue(ReminderScheduler.invalidatedNotifications(before, after).contains("pack:alarm"));
+    }
+
     @Test public void notificationUsesConfiguredBagAndFeedbackOptIn() throws Exception {
         JSONObject state = state(0);
         JSONObject med = state.getJSONArray("medicines").getJSONObject(0).put("feedbackEnabled", true);

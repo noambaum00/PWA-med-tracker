@@ -384,8 +384,22 @@ final class ReminderScheduler {
             JSONObject current = find(after.optJSONArray("alarms"), old.optString("id"));
             JSONObject oldPack = find(before.optJSONArray("packs"), old.optString("packId"));
             JSONObject newPack = current == null ? null : find(after.optJSONArray("packs"), current.optString("packId"));
+            boolean changedDefaultQuantity = false;
+            JSONArray members = oldPack == null ? null : oldPack.optJSONArray("medIds");
+            JSONObject quantities = newPack == null ? null : newPack.optJSONObject("quantities");
+            if (members != null) for (int j = 0; j < members.length(); j++) {
+                String medId = members.optString(j);
+                JSONObject oldMed = find(oldMedicines, medId);
+                JSONObject newMed = find(after.optJSONArray("medicines"), medId);
+                if ((quantities == null || !quantities.has(medId)) && oldMed != null && newMed != null
+                        && !oldMed.optString("quantity").equals(newMed.optString("quantity"))) {
+                    changedDefaultQuantity = true;
+                }
+            }
             if (current == null || !current.optBoolean("enabled")
                     || oldPack == null || newPack == null || !oldPack.optString("medIds").equals(newPack.optString("medIds"))
+                    || !oldPack.optString("quantities").equals(newPack.optString("quantities"))
+                    || changedDefaultQuantity
                     || !old.optString("packId").equals(current.optString("packId"))
                     || !old.optString("time").equals(current.optString("time"))
                     || !old.optString("days").equals(current.optString("days"))

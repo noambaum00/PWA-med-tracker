@@ -128,11 +128,38 @@ public final class ReminderReceiver extends BroadcastReceiver {
         return true;
     }
 
-    static boolean hasInventory(JSONObject state, ArrayList<JSONObject> medicines) throws JSONException {
+    private static JSONObject packForKey(JSONObject state, String key) {
+        if (!key.startsWith("pack:")) return null;
+        JSONObject alarm = ReminderScheduler.find(state.optJSONArray("alarms"), key.substring(5));
+        return alarm == null ? null : ReminderScheduler.find(state.optJSONArray("packs"), alarm.optString("packId"));
+    }
+
+    private static double quantity(JSONObject medicine, JSONObject pack) throws JSONException {
+        if (pack != null && !pack.isNull("quantities")) {
+            JSONObject quantities = pack.optJSONObject("quantities");
+            if (quantities == null) throw new JSONException("Invalid pack quantities");
+            String id = medicine.optString("id");
+            if (quantities.has(id)) {
+                Object value = quantities.opt(id);
+                if (!(value instanceof Number)) throw new JSONException("Invalid pack quantity");
+                double quantity = ((Number) value).doubleValue();
+                if (!Double.isFinite(quantity) || quantity < 0.1 || quantity > 1000
+                        || Math.abs(quantity * 10 - Math.round(quantity * 10)) >= 1e-8) {
+                    throw new JSONException("Invalid pack quantity");
+                }
+                return quantity;
+            }
+        }
+        double quantity = medicine.optDouble("quantity", 1);
+        return quantity == 0 ? 1 : quantity;
+    }
+
+    static boolean hasInventory(JSONObject state, ArrayList<JSONObject> medicines, String key) throws JSONException {
         JSONObject settings = state.optJSONObject("settings");
         String source = settings != null && "bag".equals(settings.optString("stockSource")) ? "bag" : "home";
+        JSONObject pack = packForKey(state, key);
         for (JSONObject medicine : medicines) {
-            if (!Inventory.canDebit(medicine, source, medicine.optDouble("quantity", 1))) return false;
+            if (!Inventory.canDebit(medicine, source, quantity(medicine, pack))) return false;
         }
         return true;
     }
@@ -158,7 +185,7 @@ public final class ReminderReceiver extends BroadcastReceiver {
     private static boolean take(Context context, JSONObject state, String key, String token) throws JSONException {
         ArrayList<JSONObject> meds = medicines(state, key);
         long now = System.currentTimeMillis();
-        if (meds.isEmpty() || !safe(state, meds, now) || packContainsTakenMedicine(state, key, now) || !hasInventory(state, meds)) return false;
+        if (meds.isEmpty() || !safe(state, meds, now) || packContainsTakenMedicine(state, key, now) || !hasInventory(state, meds, key)) return false;
         JSONObject previous = new JSONObject(state.toString());
         JSONArray events = state.optJSONArray("events");
         if (events == null) { events = new JSONArray(); state.put("events", events); }
@@ -167,9 +194,8 @@ public final class ReminderReceiver extends BroadcastReceiver {
         String packId = "";
         JSONObject settings = state.optJSONObject("settings");
         String source = settings != null && "bag".equals(settings.optString("stockSource")) ? "bag" : "home";
-        if (key.startsWith("pack:")) {
-            JSONObject alarm = ReminderScheduler.find(state.optJSONArray("alarms"), key.substring(5));
-            JSONObject pack = ReminderScheduler.find(state.optJSONArray("packs"), alarm.optString("packId"));
+        JSONObject pack = packForKey(state, key);
+        if (pack != null) {
             packName = pack.optString("name");
             packId = pack.optString("id");
             if (packTakenToday(state, packId, now)) return false;
@@ -182,11 +208,12 @@ public final class ReminderReceiver extends BroadcastReceiver {
             if (alarm != null && packId.equals(alarm.optString("packId"))) snoozes.remove("pack:" + alarm.optString("id"));
         }
         for (JSONObject med : meds) {
-            JSONObject adjustment = Inventory.debit(med, source, med.optDouble("quantity", 1));
+            double requested = quantity(med, pack);
+            JSONObject adjustment = Inventory.debit(med, source, requested);
             if (snoozes != null) snoozes.remove("med:" + med.optString("id"));
             JSONObject event = new JSONObject().put("id", UUID.randomUUID().toString()).put("groupId", group)
                     .put("medId", med.optString("id")).put("medName", med.optString("name"))
-                    .put("dose", med.optString("dose", "").isEmpty() ? "מינון לא צוין" : med.optString("dose"))
+                    .put("dose", med.optString("dose", "").isEmpty() ? "מינון לא צוין" : med.optString("dose")).put("quantity", requested)
                     .put("medType", med.optString("type")).put("category", category(med))
                     .put("time", now).put("stockChange", adjustment == null ? JSONObject.NULL : adjustment).put("packName", packName).put("packId", packId)
                     .put("feedbackDue", med.optBoolean("feedbackEnabled", false) ? now + 45 * 60000L : JSONObject.NULL)

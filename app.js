@@ -110,6 +110,17 @@ function packTakenToday(packId) {
   return state.packIntakes.find(item => item.packId === packId && item.time >= start && item.time < tomorrow.getTime());
 }
 
+function intakeQuantity(medicine, pack = null) {
+  const overrides = pack?.quantities;
+  if (overrides != null && (typeof overrides !== 'object' || Array.isArray(overrides))) return null;
+  if (overrides && Object.prototype.hasOwnProperty.call(overrides, medicine.id)) {
+    const quantity = overrides[medicine.id];
+    return typeof quantity === 'number' && Number.isFinite(quantity) && quantity >= 0.1 && quantity <= 1000
+      && Math.abs(quantity * 10 - Math.round(quantity * 10)) < 1e-8 ? quantity : null;
+  }
+  return Number(medicine.quantity) || 1;
+}
+
 function missedPacks() {
   const result = [];
   const byPack = new Map();
@@ -275,7 +286,7 @@ function renderHome() {
       const taken = packTakenToday(pack.id);
       const remaining = taken ? state.events.filter(event => event.groupId === taken.groupId).length : 0;
       const status = taken ? (remaining < taken.medIds.length ? 'נלקחה חלקית היום' : 'נלקחה היום') : '';
-      return `<article class="pack-card"><div><div class="pack-name">${escapeHTML(pack.name)}</div><div class="pack-details">${members.length} תרופות · ${members.map(med => escapeHTML(med.name)).join(' · ') || 'אין תרופות בחבילה'}${status ? ` · ${status}` : ''}</div></div><div class="pack-card-actions"><button class="primary-button" type="button" data-action="take-pack" data-id="${escapeHTML(pack.id)}" ${members.length && !taken ? '' : 'disabled'}>${taken ? 'נלקחה היום' : 'לקיחת החבילה'}</button><button class="text-button" type="button" data-action="edit-pack" data-id="${escapeHTML(pack.id)}">הגדרות חבילה</button></div></article>`;
+      return `<article class="pack-card"><div><div class="pack-name">${escapeHTML(pack.name)}</div><div class="pack-details">${members.length} תרופות · ${members.map(med => `${escapeHTML(med.name)} (${escapeHTML(intakeQuantity(med, pack) ?? 'כמות לא תקינה')} יחידות)`).join(' · ') || 'אין תרופות בחבילה'}${status ? ` · ${status}` : ''}</div></div><div class="pack-card-actions"><button class="primary-button" type="button" data-action="take-pack" data-id="${escapeHTML(pack.id)}" ${members.length && !taken ? '' : 'disabled'}>${taken ? 'נלקחה היום' : 'לקיחת החבילה'}</button><button class="text-button" type="button" data-action="edit-pack" data-id="${escapeHTML(pack.id)}">הגדרות חבילה</button></div></article>`;
     }).join('')
     : `<div class="empty-state"><strong>עוד אין חבילות</strong>אפשר לקבץ תרופות שנלקחות יחד.</div>`;
 
@@ -347,7 +358,7 @@ function renderLogCard(event) {
   const mood = state.feedback.filter(item => item.eventId === event.id).sort((a, b) => b.time - a.time)[0];
   const timer = event.timer === true || (event.timer === undefined && state.medicines.some(med => med.id === event.medId && med.type === 'timer'));
   const active = timer && event.time <= Date.now() && event.time > Date.now() - 86400000;
-  return `<article class="log-card"><div class="log-main"><div class="log-title">${escapeHTML(event.medName)}</div><div class="log-detail">${escapeHTML(event.dose || '')}${event.packName ? ` · ${escapeHTML(event.packName)}` : ''}${event.stockChange ? ` · מלאי ${event.stockChange.source === 'bag' ? 'תיק' : 'בית'}` : ''}</div>${active ? `<div class="log-timer" data-timer-time="${Number(event.time)}"><small>זמן מאז הנטילה</small><strong dir="ltr"></strong></div>` : ''}${event.override ? '<div class="override-note">בוצע למרות אזהרת בטיחות או מלאי</div>' : ''}${event.stockChange?.shortfall ? `<div class="override-note">חסרו ${escapeHTML(event.stockChange.shortfall)} יחידות במלאי</div>` : ''}${mood ? `<div class="log-feedback">${MOODS[mood.rating - 1]} ${mood.rating}/5${mood.note ? ` · ${escapeHTML(mood.note)}` : ''}</div>` : event.feedbackDue ? `<button class="text-button" type="button" data-action="feedback" data-id="${escapeHTML(event.id)}">＋ הוספת משוב</button>` : ''}${event.time >= startOfDay() && event.time <= Date.now() ? `<button class="text-button" type="button" data-action="undo-event" data-id="${escapeHTML(event.id)}">↶ ביטול נטילה</button>` : ''}</div><div class="log-time">${formatDate(event.time, { day: 'numeric', month: 'short' })}<br>${formatTime(event.time)}</div></article>`;
+  return `<article class="log-card"><div class="log-main"><div class="log-title">${escapeHTML(event.medName)}</div><div class="log-detail">${escapeHTML(event.dose || '')}${event.quantity != null ? ` · ${escapeHTML(event.quantity)} יחידות` : ''}${event.packName ? ` · ${escapeHTML(event.packName)}` : ''}${event.stockChange ? ` · מלאי ${event.stockChange.source === 'bag' ? 'תיק' : 'בית'}` : ''}</div>${active ? `<div class="log-timer" data-timer-time="${Number(event.time)}"><small>זמן מאז הנטילה</small><strong dir="ltr"></strong></div>` : ''}${event.override ? '<div class="override-note">בוצע למרות אזהרת בטיחות או מלאי</div>' : ''}${event.stockChange?.shortfall ? `<div class="override-note">חסרו ${escapeHTML(event.stockChange.shortfall)} יחידות במלאי</div>` : ''}${mood ? `<div class="log-feedback">${MOODS[mood.rating - 1]} ${mood.rating}/5${mood.note ? ` · ${escapeHTML(mood.note)}` : ''}</div>` : event.feedbackDue ? `<button class="text-button" type="button" data-action="feedback" data-id="${escapeHTML(event.id)}">＋ הוספת משוב</button>` : ''}${event.time >= startOfDay() && event.time <= Date.now() ? `<button class="text-button" type="button" data-action="undo-event" data-id="${escapeHTML(event.id)}">↶ ביטול נטילה</button>` : ''}</div><div class="log-time">${formatDate(event.time, { day: 'numeric', month: 'short' })}<br>${formatTime(event.time)}</div></article>`;
 }
 
 function updateLogTimers() {
@@ -551,8 +562,8 @@ function medicationForm(medicine = null) {
   const category = medicine ? categoryName(medicine) : '';
   showModal(medicine ? 'עריכת תרופה' : 'תרופה חדשה', `<form id="medicine-form" class="form-grid">
     <div class="field"><label for="med-name">שם התרופה *</label><input id="med-name" name="name" required maxlength="70" value="${escapeHTML(medicine?.name || '')}" autocomplete="off"></div>
-    <div class="field"><label for="med-dose">מינון קבוע</label><input id="med-dose" name="dose" maxlength="60" placeholder="למשל: כדור אחד" value="${escapeHTML(medicine?.dose || '')}"></div>
-    <div class="field"><label for="med-quantity">כמה יחידות מלאי נגרעות בכל נטילה?</label><input id="med-quantity" name="quantity" type="number" min="0.1" max="1000" step="0.1" value="${escapeHTML(medicine?.quantity ?? 1)}"><span class="form-hint">למשל, הזינו 2 אם כל מנה היא שני כדורים.</span></div>
+    <div class="field"><label for="med-dose">תיאור התרופה או המינון</label><input id="med-dose" name="dose" maxlength="60" placeholder="למשל: 10 מ״ג לכדור" value="${escapeHTML(medicine?.dose || '')}"></div>
+    <div class="field"><label for="med-quantity">כמות רגילה לנטילה (יחידות)</label><input id="med-quantity" name="quantity" type="number" min="0.1" max="1000" step="0.1" value="${escapeHTML(medicine?.quantity ?? 1)}" required><span class="form-hint">למשל, 2 לשני כדורים. בחבילה ניתן להגדיר כמות אחרת.</span></div>
     <div class="field"><label for="med-type">סוג מעקב</label><select id="med-type" name="type"><option value="regular" ${medicine?.type === 'regular' ? 'selected' : ''}>קבועה / חובה</option><option value="timer" ${medicine?.type === 'timer' ? 'selected' : ''}>מעקב טיימר</option><option value="optional" ${medicine?.type === 'optional' ? 'selected' : ''}>לפי הצורך (SOS)</option></select></div>
     <div class="field"><label for="med-timer-hours">משך התראת טיימר לתרופה (שעות)</label><input id="med-timer-hours" name="timerHours" type="number" min="0.5" max="168" step="0.5" value="${escapeHTML(medicine?.timerHours ?? '')}" placeholder="ריק = ברירת המחדל בהגדרות"><span class="form-hint">רלוונטי לתרופה מסוג טיימר; התצוגה ביומן אינה תלויה במשך ההתראה.</span></div>
     <div class="field"><label for="med-category">קטגוריה *</label><select id="med-category" name="categoryChoice" required><option value="" ${category ? '' : 'selected'} disabled>בחירת קטגוריה</option>${categories.map((item, index) => `<option value="existing:${index}" ${item === category ? 'selected' : ''}>${escapeHTML(item)}</option>`).join('')}<option value="new">＋ קטגוריה נוספת</option></select><span class="form-hint">כללים באותה קטגוריה משותפים לכל התרופות בה.</span></div>
@@ -660,7 +671,12 @@ function packForm(pack = null) {
   const scheduleFields = hasSchedule
     ? `<div class="field"><strong>שעות והתראות</strong>${schedules.map(alarm => `<div class="category-rule"><span>${escapeHTML(alarm.time)} · ${alarm.enabled ? 'פעיל' : 'כבוי'} · ${alarm.days.map(day => DAY_NAMES[day]).join(' ')}</span><button class="secondary-button" type="button" data-action="edit-alarm" data-id="${escapeHTML(alarm.id)}">עריכה</button></div>`).join('')}<button class="secondary-button" type="button" data-action="add-pack-alarm" data-id="${escapeHTML(pack.id)}">＋ שעת נטילה נוספת</button><span class="form-hint">לפני עריכת השעות יש לשמור שינויים בשם או בתרופות.</span></div>`
     : `<div class="field"><label for="pack-time">שעת נטילה *</label><input id="pack-time" name="time" type="time" required value="08:00"></div><div class="field"><label>ימי נטילה</label><div class="alarm-days">${DAY_NAMES.map((day, index) => `<label><input type="checkbox" name="days" value="${index}" checked> ${day}</label>`).join('')}</div></div><label class="pack-choice"><input type="checkbox" name="notificationEnabled" checked> התראה רגילה</label><label class="pack-choice"><input type="checkbox" name="alarmClock"> שעון מעורר במסך מלא</label>`;
-  showModal(pack ? 'הגדרות חבילה' : 'חבילת נטילה חדשה', `<form id="pack-form" class="form-grid"><div class="field"><label for="pack-name">שם החבילה *</label><input id="pack-name" name="name" required maxlength="50" placeholder="למשל: תרופות בוקר" value="${escapeHTML(pack?.name || '')}"></div><div class="field"><label>בחירת תרופות</label>${active.map(med => `<label class="pack-choice"><input type="checkbox" name="medIds" value="${escapeHTML(med.id)}" ${pack?.medIds.includes(med.id) ? 'checked' : ''}> ${escapeHTML(med.name)} · ${escapeHTML(med.dose || 'מינון לא צוין')}</label>`).join('')}</div>${scheduleFields}${pack ? `<button class="small-button danger" type="button" data-action="delete-pack" data-id="${escapeHTML(pack.id)}">מחיקת החבילה</button>` : ''}<div class="form-buttons"><button class="primary-button" type="submit">שמירת חבילה</button><button class="secondary-button" type="button" data-action="close-modal">ביטול</button></div></form>`);
+  showModal(pack ? 'הגדרות חבילה' : 'חבילת נטילה חדשה', `<form id="pack-form" class="form-grid"><div class="field"><label for="pack-name">שם החבילה *</label><input id="pack-name" name="name" required maxlength="50" placeholder="למשל: תרופות בוקר" value="${escapeHTML(pack?.name || '')}"></div><div class="field"><label>בחירת תרופות</label><span class="form-hint">שדה כמות ריק משתמש בכמות הרגילה המעודכנת של התרופה.</span>${active.map((med, index) => `<div class="pack-medicine"><label class="pack-choice"><input type="checkbox" name="medIds" value="${escapeHTML(med.id)}" data-quantity-index="${index}" ${pack?.medIds.includes(med.id) ? 'checked' : ''}> ${escapeHTML(med.name)} · כמות רגילה: ${escapeHTML(Number(med.quantity) || 1)}</label><div class="field"><label for="pack-quantity-${index}">כמות בחבילה עבור ${escapeHTML(med.name)}</label><input id="pack-quantity-${index}" name="quantity:${escapeHTML(med.id)}" type="number" min="0.1" max="1000" step="0.1" placeholder="כמות רגילה" value="${escapeHTML(pack?.quantities?.[med.id] ?? '')}" ${pack?.medIds.includes(med.id) ? '' : 'disabled'}></div></div>`).join('')}</div>${scheduleFields}${pack ? `<button class="small-button danger" type="button" data-action="delete-pack" data-id="${escapeHTML(pack.id)}">מחיקת החבילה</button>` : ''}<div class="form-buttons"><button class="primary-button" type="submit">שמירת חבילה</button><button class="secondary-button" type="button" data-action="close-modal">ביטול</button></div></form>`);
+  document.querySelectorAll('#pack-form input[name="medIds"]').forEach(input => {
+    input.addEventListener('change', () => {
+      document.querySelector(`#pack-quantity-${input.dataset.quantityIndex}`).disabled = !input.checked;
+    });
+  });
   document.querySelector('#pack-form').addEventListener('submit', event => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -671,8 +687,9 @@ function packForm(pack = null) {
     const days = form.getAll('days').map(Number);
     if (!hasSchedule && !days.length) return showToast('יש לבחור לפחות יום אחד.');
     const id = pack?.id || crypto.randomUUID();
-    if (pack) state.packs = state.packs.map(item => item.id === id ? { ...item, name, medIds } : item);
-    else state.packs.push({ id, name, medIds });
+    const quantities = Object.fromEntries(medIds.map(medId => [medId, form.get(`quantity:${medId}`)]).filter(([, value]) => value !== '').map(([medId, value]) => [medId, Number(value)]));
+    if (pack) state.packs = state.packs.map(item => item.id === id ? { ...item, name, medIds, quantities } : item);
+    else state.packs.push({ id, name, medIds, quantities });
     for (const medId of medIds) { delete state.snoozes[medId]; delete state.nativeSnoozes[`med:${medId}`]; }
     if (!hasSchedule) state.alarms.push({ id: crypto.randomUUID(), packId: id, time: form.get('time'), days, enabled: true, notificationEnabled: form.has('notificationEnabled'), alarmClock: form.has('alarmClock') });
     if (save()) { closeModal(); render(); showToast('החבילה נשמרה.'); }
@@ -683,12 +700,16 @@ function recordIntakes(medicines, packName = '', allowOverride = false, alarmId 
   if (!medicines.length) { showToast('אין תרופות בחבילה.'); return; }
   if (medicines.some(med => med.archived)) { showToast('לא ניתן לרשום נטילה של תרופה בארכיון.'); return; }
   if (packId && packTakenToday(packId)) { showToast('החבילה כבר נלקחה היום. אפשר לרשום תרופה בנפרד.'); return; }
+  const pack = packId ? state.packs.find(item => item.id === packId) : null;
+  if (packId && !pack) { showToast('החבילה אינה זמינה.'); return; }
+  const quantities = new Map(medicines.map(med => [med.id, intakeQuantity(med, pack)]));
+  if ([...quantities.values()].some(quantity => quantity === null)) { showToast('כמות התרופה בחבילה אינה תקינה. יש לעדכן את הגדרות החבילה.'); return; }
   const now = Date.now();
   const blocked = medicines.map(med => ({ med, status: medicationStatus(med) })).filter(item => !item.status.allowed);
   for (const med of medicines) {
     if (packId && todayEvents().some(event => event.medId === med.id)) blocked.push({ med, status: { reason: 'כבר נרשמה לתרופה נטילה היום. נטילת החבילה תוסיף מנה נוספת.' } });
     const available = Inventory.total(med, source);
-    const requested = Number(med.quantity) || 1;
+    const requested = quantities.get(med.id);
     if (available !== null && available < requested) blocked.push({ med, status: { reason: `ב${source === 'home' ? 'בית' : 'תיק'} זמינות ${available} יחידות בלבד מתוך ${requested}. רישום בכל זאת יגרע רק את המלאי הקיים.` } });
     else if (available === null && Inventory.total(med, source === 'home' ? 'bag' : 'home') !== null) blocked.push({ med, status: { reason: `מלאי ה${source === 'home' ? 'בית' : 'תיק'} לא מנוהל. רישום בכל זאת לא יפחית ממנו כמות.` } });
   }
@@ -715,10 +736,11 @@ function recordIntakes(medicines, packName = '', allowOverride = false, alarmId 
   const wasOverride = blocked.length > 0;
   const groupId = crypto.randomUUID();
   for (const med of medicines) {
-    const adjustment = Inventory.debit(med, source, Number(med.quantity) || 1);
+    const quantity = quantities.get(med.id);
+    const adjustment = Inventory.debit(med, source, quantity);
     state.events.push({
       id: crypto.randomUUID(), groupId, medId: med.id, medName: med.name,
-      dose: med.dose || 'מינון לא צוין', time: now,
+      dose: med.dose || 'מינון לא צוין', quantity, time: now,
       medType: med.type, category: categoryName(med),
       stockChange: adjustment.tracked ? { source, amount: adjustment.amount, shortfall: adjustment.shortfall } : null,
       packName: packName || '', packId, feedbackDue: med.feedbackEnabled === true ? now + 45 * 60000 : null,
@@ -767,7 +789,11 @@ function deleteMedicine(id) {
 }
 
 function removeMedicineFromPacks(id) {
-  state.packs = state.packs.map(pack => ({ ...pack, medIds: pack.medIds.filter(medId => medId !== id) }));
+  state.packs = state.packs.map(pack => {
+    const quantities = { ...pack.quantities };
+    delete quantities[id];
+    return { ...pack, medIds: pack.medIds.filter(medId => medId !== id), quantities };
+  });
   delete state.snoozes[id];
   delete state.nativeSnoozes[`med:${id}`];
   for (const alarm of state.alarms) {
@@ -923,6 +949,7 @@ async function importData(file) {
   try {
     const data = JSON.parse(await file.text());
     if (!data || !Array.isArray(data.medicines) || !Array.isArray(data.events) || !Array.isArray(data.packs)) throw new Error('Invalid backup shape');
+    if (data.packs.some(pack => !pack || !Array.isArray(pack.medIds) || (pack.quantities != null && (typeof pack.quantities !== 'object' || Array.isArray(pack.quantities) || Object.entries(pack.quantities).some(([id, quantity]) => !pack.medIds.includes(id) || intakeQuantity({ id }, { quantities: { [id]: quantity } }) === null))))) throw new Error('Invalid pack quantities');
     if (!confirm('ייבוא הגיבוי יחליף את כל הנתונים הנוכחיים. להמשיך?')) return;
     state = { ...structuredClone(DEFAULT_STATE), ...data, settings: { ...DEFAULT_STATE.settings, ...(data.settings || {}) } };
     if (!Array.isArray(state.alarms)) state.alarms = [];
