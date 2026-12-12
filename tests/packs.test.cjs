@@ -104,6 +104,64 @@ test('a stale response action cannot rate an older or expired intake', () => {
   assert.equal(vm.runInContext('state.feedback.length', context), 0);
 });
 
+test('group undo restores actual debits and feedback while keeping the pack locked', () => {
+  const context = app();
+  vm.runInContext(`
+    state.medicines = [
+      { id: 'a', name: 'A', category: 'A', quantity: 3, stock: 1 },
+      { id: 'b', name: 'B', category: 'B', quantity: 2, stock: 5 }
+    ];
+    state.packs = [{ id: 'p', name: 'Pack', medIds: ['a', 'b'] }];
+    recordIntakes(state.medicines, 'Pack', true, '', 'p');
+    const group = state.events[0].groupId;
+    state.feedback.push({ eventId: state.events[0].id, rating: 5 });
+    Inventory.credit(state.medicines[1], 'home', 4);
+    undoGroup(group);
+  `, context);
+  assert.equal(vm.runInContext("Inventory.total(state.medicines[0], 'home')", context), 1);
+  assert.equal(vm.runInContext("Inventory.total(state.medicines[1], 'home')", context), 9);
+  assert.equal(vm.runInContext('state.events.length', context), 0);
+  assert.equal(vm.runInContext('state.feedback.length', context), 0);
+  assert.ok(vm.runInContext("packTakenToday('p')", context));
+});
+
+test('group undo retains data when stock restoration is declined or saving fails', () => {
+  const context = app();
+  vm.runInContext(`
+    state.medicines = [{ id: 'a', name: 'A', category: 'A', stock: 2 }];
+    recordIntakes(state.medicines);
+    const group = state.events[0].groupId;
+    Inventory.ensure(state.medicines[0]).home.open = null;
+    confirm = () => false;
+    undoGroup(group);
+    const declined = state.events.length;
+    Inventory.ensure(state.medicines[0]).home.open = 1;
+    save = () => false;
+    undoGroup(group);
+  `, context);
+  assert.equal(vm.runInContext('declined', context), 1);
+  assert.equal(vm.runInContext('state.events.length', context), 1);
+  assert.equal(vm.runInContext("Inventory.total(state.medicines[0], 'home')", context), 1);
+});
+
+test('search retains selected pack medicines and next alarm ignores inactive reminders', () => {
+  const context = app();
+  vm.runInContext(`
+    const selected = { dataset: { search: 'alpha 5 category' }, querySelector: () => ({ checked: true }) };
+    const other = { dataset: { search: 'beta 10 category' }, querySelector: () => ({ checked: false }) };
+    document.querySelectorAll = () => [selected, other];
+    filterChoices({ value: 'beta' }, '.pack-medicine', true);
+    state.alarms = [
+      { packId: 'p', time: '10:00', days: [1], enabled: true, notificationEnabled: false, alarmClock: false },
+      { packId: 'p', time: '11:00', days: [1], enabled: true }
+    ];
+    const next = nextPackAlarm({ id: 'p' }, new Date(2026, 0, 5, 9));
+  `, context);
+  assert.equal(vm.runInContext('selected.hidden', context), false);
+  assert.equal(vm.runInContext('other.hidden', context), false);
+  assert.equal(vm.runInContext('next.getHours()', context), 11);
+});
+
 test('required progress counts scheduled pack slots and independent regular medicines without double counting', () => {
   const context = app();
   vm.runInContext(`

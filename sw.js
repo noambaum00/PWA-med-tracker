@@ -1,5 +1,5 @@
-const CACHE = 'merhav-pwa-v14';
-const APP_SHELL = ['./', './index.html', './style.css?v=13', './inventory.js?v=13', './app.js?v=14', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png'];
+const CACHE = 'merhav-pwa-v16';
+const APP_SHELL = ['./', './index.html', './style.css?v=16', './inventory.js?v=13', './app.js?v=16', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(APP_SHELL)).then(() => self.skipWaiting()));
