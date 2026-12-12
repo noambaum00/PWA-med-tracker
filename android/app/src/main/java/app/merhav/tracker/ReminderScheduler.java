@@ -173,7 +173,7 @@ final class ReminderScheduler {
         JSONArray medicines = state.optJSONArray("medicines");
         if (medicines != null) for (int i = 0; i < medicines.length(); i++) {
             JSONObject med = medicines.optJSONObject(i);
-            if (med != null && !med.optBoolean("archived") && "regular".equals(med.optString("type")) && !ReminderReceiver.inPack(state, med.optString("id"))) {
+            if (hasMedicineReminder(state, med)) {
                 String time = med.optString("reminderTime");
                 schedule(context, state, "med:" + med.optString("id"), nextTime(time, null), "daily:" + time, keys, oldTimes, oldSpecs, times, specs);
             }
@@ -342,8 +342,33 @@ final class ReminderScheduler {
         }
     }
 
+    static boolean hasMedicineReminder(JSONObject state, JSONObject med) {
+        return med != null && !med.optBoolean("archived") && "regular".equals(med.optString("type"))
+                && !med.optString("reminderTime").isEmpty()
+                && (med.optBoolean("remindInPack") || !ReminderReceiver.inPack(state, med.optString("id")));
+    }
+
     static boolean exists(JSONObject state, String key) {
-        if (key.startsWith("med:")) return !ReminderReceiver.medicines(state, key).isEmpty() && !ReminderReceiver.inPack(state, key.substring(4));
+        if (key.startsWith("med:")) {
+            String id = key.substring(4);
+            JSONObject med = find(state.optJSONArray("medicines"), id);
+            if (med == null || med.optBoolean("archived")) return false;
+            if (!ReminderReceiver.inPack(state, id)) return true;
+            if (!hasMedicineReminder(state, med)) return false;
+            java.util.Calendar day = java.util.Calendar.getInstance();
+            long now = day.getTimeInMillis();
+            day.set(java.util.Calendar.HOUR_OF_DAY, 0);
+            day.set(java.util.Calendar.MINUTE, 0);
+            day.set(java.util.Calendar.SECOND, 0);
+            day.set(java.util.Calendar.MILLISECOND, 0);
+            JSONArray events = state.optJSONArray("events");
+            if (events != null) for (int i = 0; i < events.length(); i++) {
+                JSONObject event = events.optJSONObject(i);
+                if (event != null && id.equals(event.optString("medId")) && event.optLong("time") >= day.getTimeInMillis()
+                        && event.optLong("time") <= now) return false;
+            }
+            return true;
+        }
         if (key.startsWith("pack:")) {
             JSONObject alarm = find(state.optJSONArray("alarms"), key.substring(5));
             return alarm != null && alarm.optBoolean("enabled") && alarmAlerts(alarm)
@@ -400,6 +425,7 @@ final class ReminderScheduler {
             if (current == null || old.optBoolean("archived") != current.optBoolean("archived")
                     || !old.optString("type").equals(current.optString("type"))
                     || !old.optString("reminderTime").equals(current.optString("reminderTime"))
+                    || old.optBoolean("remindInPack") != current.optBoolean("remindInPack")
                     || !old.optString("name").equals(current.optString("name"))
                     || !old.optString("dose").equals(current.optString("dose"))
                     || ReminderReceiver.inPack(before, old.optString("id")) != ReminderReceiver.inPack(after, old.optString("id"))) {

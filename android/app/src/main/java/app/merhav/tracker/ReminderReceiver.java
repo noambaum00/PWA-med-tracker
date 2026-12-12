@@ -263,6 +263,10 @@ public final class ReminderReceiver extends BroadcastReceiver {
                         if (snoozes == null || !snoozes.has(key)) return;
                         snoozes.remove(key);
                         if (!Store.write(context, state)) return;
+                        if (!ReminderScheduler.exists(state, key)) {
+                            ReminderScheduler.reschedule(context, state);
+                            return;
+                        }
                     } else if (key.startsWith("feedback:")) {
                         JSONObject event = ReminderScheduler.find(state.optJSONArray("events"), key.substring(9));
                         JSONObject med = event == null ? null : ReminderScheduler.find(state.optJSONArray("medicines"), event.optString("medId"));
