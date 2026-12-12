@@ -1,6 +1,7 @@
 const STORAGE_KEY = 'merhav-med-tracker-v1';
 const MOODS = ['😞', '🙁', '😐', '🙂', '😊'];
-const TYPE_LABELS = { regular: 'קבועה', timer: 'טיימר', optional: 'לפי הצורך' };
+const TYPE_LABELS = { regular: 'קבועה', timer: 'לפי הצורך (SOS)', optional: 'לפי הצורך (SOS)' };
+const FEEDBACK_WINDOW_MS = 12 * 60 * 60 * 1000;
 const DEFAULT_STATE = { medicines: [], packs: [], alarms: [], events: [], packIntakes: [], packSchedules: [], feedback: [], categoryRules: {}, settings: { gender: 'neutral', reminders: false, snoozeMinutes: 15, timerHours: 8, stockSource: 'home', appearance: 'system', accent: 'green', progressCategories: [] }, snoozes: {}, nativeSnoozes: {} };
 const nativeApp = typeof window.MerhavAndroid !== 'undefined' ? window.MerhavAndroid : null;
 let nativeRevision = 0;
@@ -8,6 +9,19 @@ let nativeRevision = 0;
 function migrateLegacyFeedback(data) {
   const legacy = new Set(data.medicines.filter(med => !Object.prototype.hasOwnProperty.call(med, 'feedbackEnabled')).map(med => med.id));
   data.events.forEach(event => { if (legacy.has(event.medId)) event.feedbackDue = null; });
+}
+
+function migrateLegacyTimers(data) {
+  const legacyTimerIds = new Set();
+  for (const medicine of data.medicines) {
+    if (medicine.type !== 'timer') continue;
+    legacyTimerIds.add(medicine.id);
+    medicine.type = 'optional';
+    medicine.timerEnabled = true;
+  }
+  for (const event of data.events) {
+    if (event.timer === undefined && (legacyTimerIds.has(event.medId) || event.medType === 'timer')) event.timer = true;
+  }
 }
 
 function loadState() {
@@ -36,6 +50,7 @@ function loadState() {
       nativeSnoozes: saved.nativeSnoozes && typeof saved.nativeSnoozes === 'object' ? saved.nativeSnoozes : {}
     };
     migrateLegacyFeedback(result);
+    migrateLegacyTimers(result);
     migratePackIntakes(result);
     result.medicines.forEach(Inventory.ensure);
     return result;
@@ -108,6 +123,19 @@ function packTakenToday(packId) {
   const tomorrow = new Date(start);
   tomorrow.setDate(tomorrow.getDate() + 1);
   return state.packIntakes.find(item => item.packId === packId && item.time >= start && item.time < tomorrow.getTime());
+}
+
+function latestIntakeForMedicine(medId) {
+  return state.events.reduce((latest, event) =>
+    event.medId === medId && (!latest || event.time >= latest.time) ? event : latest, null);
+}
+
+function feedbackEligible(event, now = Date.now()) {
+  const medicine = event && state.medicines.find(med => med.id === event.medId);
+  return Boolean(event && medicine && !medicine.archived && medicine.feedbackEnabled === true
+    && !state.feedback.some(item => item.eventId === event.id)
+    && event.time <= now && now - event.time <= FEEDBACK_WINDOW_MS
+    && latestIntakeForMedicine(event.medId) === event);
 }
 
 function intakeQuantity(medicine, pack = null) {
@@ -298,7 +326,7 @@ function renderHome() {
       const bag = Inventory.total(medicine, 'bag');
       const stock = [home !== null ? `בית: ${home}` : '', bag !== null ? `תיק: ${bag}` : ''].filter(Boolean).join(' · ');
       return `<article class="medicine-card">
-        <div class="medicine-top"><div><div class="medicine-title">${escapeHTML(medicine.name)}</div><div class="medicine-dose">${escapeHTML(medicine.dose || 'מינון לא צוין')}</div></div><span class="tag ${medicine.type === 'optional' ? 'optional' : medicine.type === 'timer' ? 'timer' : ''}">${TYPE_LABELS[medicine.type] || TYPE_LABELS.regular}</span></div>
+        <div class="medicine-top"><div><div class="medicine-title">${escapeHTML(medicine.name)}</div><div class="medicine-dose">${escapeHTML(medicine.dose || 'מינון לא צוין')}</div></div><span class="tag ${medicine.type === 'optional' || medicine.type === 'timer' ? 'optional' : ''}">${TYPE_LABELS[medicine.type] || TYPE_LABELS.regular}</span></div>
         <div class="medicine-meta"><span>${escapeHTML(categoryName(medicine))}</span>${stock ? `<span>· ${escapeHTML(stock)}</span>` : ''}<span>· ${escapeHTML(latest)}</span></div>
         <div class="medicine-actions"><button class="primary-button" type="button" data-action="take-med" data-id="${escapeHTML(medicine.id)}">＋ סימון נטילה</button><button class="action-link" type="button" data-action="edit-med" data-id="${escapeHTML(medicine.id)}" aria-label="עריכת ${escapeHTML(medicine.name)}">עריכה</button></div>
         ${status.reason ? `<div class="safety-inline ${status.max && status.dailyCount >= status.max ? 'danger' : ''}">${escapeHTML(status.reason)}</div>` : ''}
@@ -338,7 +366,7 @@ function renderLogs() {
   for (const event of recent) {
     if (event.missed || event.time > Date.now()) continue;
     const med = state.medicines.find(item => item.id === event.medId);
-    if (!(event.timer === true || (event.timer === undefined && med?.type === 'timer'))) continue;
+    if (!(event.timer === true || (event.timer === undefined && med?.timerEnabled === true) || (event.timer === undefined && med?.type === 'timer'))) continue;
     const category = event.category || (med && categoryName(med)) || 'ללא קטגוריה';
     if (!pinned.has(category)) pinned.set(category, event);
   }
@@ -356,9 +384,9 @@ function renderLogs() {
 
 function renderLogCard(event) {
   const mood = state.feedback.filter(item => item.eventId === event.id).sort((a, b) => b.time - a.time)[0];
-  const timer = event.timer === true || (event.timer === undefined && state.medicines.some(med => med.id === event.medId && med.type === 'timer'));
+  const timer = event.timer === true || (event.timer === undefined && state.medicines.some(med => med.id === event.medId && (med.timerEnabled === true || med.type === 'timer')));
   const active = timer && event.time <= Date.now() && event.time > Date.now() - 86400000;
-  return `<article class="log-card"><div class="log-main"><div class="log-title">${escapeHTML(event.medName)}</div><div class="log-detail">${escapeHTML(event.dose || '')}${event.quantity != null ? ` · ${escapeHTML(event.quantity)} יחידות` : ''}${event.packName ? ` · ${escapeHTML(event.packName)}` : ''}${event.stockChange ? ` · מלאי ${event.stockChange.source === 'bag' ? 'תיק' : 'בית'}` : ''}</div>${active ? `<div class="log-timer" data-timer-time="${Number(event.time)}"><small>זמן מאז הנטילה</small><strong dir="ltr"></strong></div>` : ''}${event.override ? '<div class="override-note">בוצע למרות אזהרת בטיחות או מלאי</div>' : ''}${event.stockChange?.shortfall ? `<div class="override-note">חסרו ${escapeHTML(event.stockChange.shortfall)} יחידות במלאי</div>` : ''}${mood ? `<div class="log-feedback">${MOODS[mood.rating - 1]} ${mood.rating}/5${mood.note ? ` · ${escapeHTML(mood.note)}` : ''}</div>` : event.feedbackDue ? `<button class="text-button" type="button" data-action="feedback" data-id="${escapeHTML(event.id)}">＋ הוספת משוב</button>` : ''}${event.time >= startOfDay() && event.time <= Date.now() ? `<button class="text-button" type="button" data-action="undo-event" data-id="${escapeHTML(event.id)}">↶ ביטול נטילה</button>` : ''}</div><div class="log-time">${formatDate(event.time, { day: 'numeric', month: 'short' })}<br>${formatTime(event.time)}</div></article>`;
+  return `<article class="log-card"><div class="log-main"><div class="log-title">${escapeHTML(event.medName)}</div><div class="log-detail">${escapeHTML(event.dose || '')}${event.quantity != null ? ` · ${escapeHTML(event.quantity)} יחידות` : ''}${event.packName ? ` · ${escapeHTML(event.packName)}` : ''}${event.stockChange ? ` · מלאי ${event.stockChange.source === 'bag' ? 'תיק' : 'בית'}` : ''}</div>${active ? `<div class="log-timer" data-timer-time="${Number(event.time)}"><small>זמן מאז הנטילה</small><strong dir="ltr"></strong></div>` : ''}${event.override ? '<div class="override-note">בוצע למרות אזהרת בטיחות או מלאי</div>' : ''}${event.stockChange?.shortfall ? `<div class="override-note">חסרו ${escapeHTML(event.stockChange.shortfall)} יחידות במלאי</div>` : ''}${mood ? `<div class="log-feedback">${MOODS[mood.rating - 1]} ${mood.rating}/5${mood.note ? ` · ${escapeHTML(mood.note)}` : ''}</div>` : event.feedbackDue && feedbackEligible(event) ? `<button class="text-button" type="button" data-action="feedback" data-id="${escapeHTML(event.id)}">＋ הוספת משוב</button>` : ''}${event.time >= startOfDay() && event.time <= Date.now() ? `<button class="text-button" type="button" data-action="undo-event" data-id="${escapeHTML(event.id)}">↶ ביטול נטילה</button>` : ''}</div><div class="log-time">${formatDate(event.time, { day: 'numeric', month: 'short' })}<br>${formatTime(event.time)}</div></article>`;
 }
 
 function updateLogTimers() {
@@ -372,7 +400,7 @@ function updateLogTimers() {
   });
 }
 function renderFeedbackPrompt() {
-  const pending = state.events.filter(event => event.feedbackDue && state.medicines.some(med => med.id === event.medId && !med.archived && med.feedbackEnabled === true) && !state.feedback.some(item => item.eventId === event.id) && Date.now() >= event.feedbackDue);
+  const pending = state.events.filter(event => event.feedbackDue && feedbackEligible(event) && state.medicines.some(med => med.id === event.medId && !med.archived && med.feedbackEnabled === true) && !state.feedback.some(item => item.eventId === event.id) && Date.now() >= event.feedbackDue);
   const prompt = document.querySelector('#feedback-prompt');
   if (!pending.length) {
     prompt.hidden = true;
@@ -564,8 +592,9 @@ function medicationForm(medicine = null) {
     <div class="field"><label for="med-name">שם התרופה *</label><input id="med-name" name="name" required maxlength="70" value="${escapeHTML(medicine?.name || '')}" autocomplete="off"></div>
     <div class="field"><label for="med-dose">תיאור התרופה או המינון</label><input id="med-dose" name="dose" maxlength="60" placeholder="למשל: 10 מ״ג לכדור" value="${escapeHTML(medicine?.dose || '')}"></div>
     <div class="field"><label for="med-quantity">כמות רגילה לנטילה (יחידות)</label><input id="med-quantity" name="quantity" type="number" min="0.1" max="1000" step="0.1" value="${escapeHTML(medicine?.quantity ?? 1)}" required><span class="form-hint">למשל, 2 לשני כדורים. בחבילה ניתן להגדיר כמות אחרת.</span></div>
-    <div class="field"><label for="med-type">סוג מעקב</label><select id="med-type" name="type"><option value="regular" ${medicine?.type === 'regular' ? 'selected' : ''}>קבועה / חובה</option><option value="timer" ${medicine?.type === 'timer' ? 'selected' : ''}>מעקב טיימר</option><option value="optional" ${medicine?.type === 'optional' ? 'selected' : ''}>לפי הצורך (SOS)</option></select></div>
-    <div class="field"><label for="med-timer-hours">משך התראת טיימר לתרופה (שעות)</label><input id="med-timer-hours" name="timerHours" type="number" min="0.5" max="168" step="0.5" value="${escapeHTML(medicine?.timerHours ?? '')}" placeholder="ריק = ברירת המחדל בהגדרות"><span class="form-hint">רלוונטי לתרופה מסוג טיימר; התצוגה ביומן אינה תלויה במשך ההתראה.</span></div>
+    <div class="field"><label for="med-type">סוג מעקב</label><select id="med-type" name="type"><option value="regular" ${medicine?.type === 'regular' ? 'selected' : ''}>קבועה / חובה</option><option value="optional" ${medicine?.type === 'optional' || medicine?.type === 'timer' ? 'selected' : ''}>לפי הצורך (SOS)</option></select><span class="form-hint">קבועה נספרת במנות החובה היומיות; SOS נלקחת לפי הצורך. טיימר הוא אפשרות נפרדת.</span></div>
+    <label class="pack-choice"><input type="checkbox" name="timerEnabled" ${medicine?.timerEnabled || medicine?.type === 'timer' ? 'checked' : ''}> להציג טיימר לאחר נטילה</label>
+    <div class="field"><label for="med-timer-hours">משך התראת טיימר לתרופה (שעות)</label><input id="med-timer-hours" name="timerHours" type="number" min="0.5" max="168" step="0.5" value="${escapeHTML(medicine?.timerHours ?? '')}" placeholder="ריק = ברירת המחדל בהגדרות"><span class="form-hint">רלוונטי כשהטיימר מופעל; התצוגה ביומן נמשכת עד 24 שעות.</span></div>
     <div class="field"><label for="med-category">קטגוריה *</label><select id="med-category" name="categoryChoice" required><option value="" ${category ? '' : 'selected'} disabled>בחירת קטגוריה</option>${categories.map((item, index) => `<option value="existing:${index}" ${item === category ? 'selected' : ''}>${escapeHTML(item)}</option>`).join('')}<option value="new">＋ קטגוריה נוספת</option></select><span class="form-hint">כללים באותה קטגוריה משותפים לכל התרופות בה.</span></div>
     <div class="field" id="new-category-field" hidden><label for="med-new-category">שם הקטגוריה החדשה *</label><input id="med-new-category" name="newCategory" maxlength="50" placeholder="למשל: משככי כאבים" disabled></div>
     <div class="field"><label for="med-block-hours">זמן חסימת הקטגוריה אחרי נטילת התרופה (שעות)</label><input id="med-block-hours" name="blockHours" type="number" min="0" max="168" step="0.5" value="${escapeHTML(medicine?.blockHours ?? '')}" placeholder="ריק = ברירת המחדל של הקטגוריה"><span class="form-hint">0 = ללא חסימה מתרופה זו. שינוי ההגדרה משפיע גם על נטילות קודמות.</span></div>
@@ -596,7 +625,7 @@ function medicationForm(medicine = null) {
     state.categoryRules[newCategory] = { ...rule };
     const result = {
       id: medicine?.id || crypto.randomUUID(), name: data.name.trim(), dose: data.dose.trim(),
-      type: data.type, category: newCategory, minHours: Number(rule.minHours) || 0,
+      type: data.type, timerEnabled: data.timerEnabled === 'on', category: newCategory, minHours: Number(rule.minHours) || 0,
       maxPerDay: Number(rule.maxPerDay) || 0, quantity: Number(data.quantity) || 1,
       reminderTime: data.reminderTime, feedbackEnabled: data.feedbackEnabled === 'on',
       blockHours: data.blockHours === '' ? null : Number(data.blockHours),
@@ -744,7 +773,7 @@ function recordIntakes(medicines, packName = '', allowOverride = false, alarmId 
       medType: med.type, category: categoryName(med),
       stockChange: adjustment.tracked ? { source, amount: adjustment.amount, shortfall: adjustment.shortfall } : null,
       packName: packName || '', packId, feedbackDue: med.feedbackEnabled === true ? now + 45 * 60000 : null,
-      override: wasOverride, timer: med.type === 'timer', timerHours: med.timerHours ?? null
+      override: wasOverride, timer: med.timerEnabled === true || med.type === 'timer', timerHours: med.timerHours ?? null
     });
   }
   if (packId) state.packIntakes.push({ packId, packName, groupId, time: now, medIds: medicines.map(med => med.id) });
@@ -836,6 +865,11 @@ function deletePack(id) {
 }
 
 function addFeedback(eventId, rating) {
+  const event = state.events.find(item => item.id === eventId);
+  if (!feedbackEligible(event)) {
+    showToast('אפשר לבקש משוב רק על הנטילה האחרונה, ועד 12 שעות אחריה.');
+    return;
+  }
   state.feedback.push({ id: crypto.randomUUID(), eventId, rating: Number(rating), time: Date.now(), note: '' });
   if (save()) { render(); showToast('תודה, הדירוג נשמר.'); }
 }
@@ -843,6 +877,10 @@ function addFeedback(eventId, rating) {
 function promptFeedback(eventId) {
   const event = state.events.find(item => item.id === eventId);
   if (!event) return;
+  if (!feedbackEligible(event)) {
+    showToast('אפשר לבקש משוב רק על הנטילה האחרונה, ועד 12 שעות אחריה.');
+    return;
+  }
   const question = state.settings.gender === 'feminine' ? 'איך את מרגישה עכשיו?' : state.settings.gender === 'masculine' ? 'איך אתה מרגיש עכשיו?' : 'איך ההרגשה עכשיו?';
   showModal(question, `<form id="feedback-form" class="form-grid"><p class="subtle">${escapeHTML(event.medName)} · ${escapeHTML(event.dose)}</p><div class="mood-buttons">${MOODS.map((mood, index) => `<button class="mood-button" type="button" data-action="rate-modal" data-id="${escapeHTML(event.id)}" data-rating="${index + 1}" aria-label="דירוג ${index + 1} מתוך 5">${mood}</button>`).join('')}</div><div class="field"><label for="feedback-note">הערה קצרה (לא חובה)</label><textarea id="feedback-note" maxlength="240" placeholder="איך ההשפעה?"></textarea></div><button class="secondary-button" type="button" data-action="close-modal">אחר כך</button></form>`);
   document.querySelectorAll('[data-action="rate-modal"]').forEach(button => button.addEventListener('click', () => {
@@ -878,7 +916,7 @@ function checkReminders() {
   if (nativeApp) { renderFeedbackPrompt(); return; }
   const now = Date.now();
   for (const event of state.events) {
-    if (event.feedbackDue && state.medicines.some(med => med.id === event.medId && !med.archived && med.feedbackEnabled === true) && !event.feedbackNotified && now >= event.feedbackDue && !state.feedback.some(item => item.eventId === event.id)) {
+    if (event.feedbackDue && feedbackEligible(event, now) && state.medicines.some(med => med.id === event.medId && !med.archived && med.feedbackEnabled === true) && !event.feedbackNotified && now >= event.feedbackDue && !state.feedback.some(item => item.eventId === event.id)) {
       event.feedbackNotified = true;
       if (state.settings.reminders && 'Notification' in window && Notification.permission === 'granted') {
         const question = state.settings.gender === 'feminine' ? 'איך את מרגישה עכשיו?' : state.settings.gender === 'masculine' ? 'איך אתה מרגיש עכשיו?' : 'איך ההרגשה עכשיו?';
@@ -956,6 +994,7 @@ async function importData(file) {
     if (!Array.isArray(state.packIntakes)) state.packIntakes = [];
     if (!Array.isArray(state.packSchedules)) state.packSchedules = [];
     migrateLegacyFeedback(state);
+    migrateLegacyTimers(state);
     migratePackIntakes(state);
     state.medicines.forEach(Inventory.ensure);
     currentSource = state.settings.stockSource === 'bag' ? 'bag' : 'home';
@@ -1168,7 +1207,7 @@ window.merhavNativeResume = function (kind, id) {
   else if (kind === 'history') { showView('history'); }
   else if (kind === 'feedback' && id) {
     const event = state.events.find(item => item.id === id);
-    if (event && state.medicines.some(med => med.id === event.medId && !med.archived && med.feedbackEnabled === true) && !state.feedback.some(item => item.eventId === id)) promptFeedback(id);
+    if (event && feedbackEligible(event) && state.medicines.some(med => med.id === event.medId && !med.archived && med.feedbackEnabled === true) && !state.feedback.some(item => item.eventId === id)) promptFeedback(id);
     else showToast('תזכורת המשוב כבר אינה פעילה.');
   }
 };

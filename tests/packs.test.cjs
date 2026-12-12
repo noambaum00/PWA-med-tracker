@@ -19,6 +19,91 @@ function app() {
   return context;
 }
 
+test('legacy timer medicines migrate to SOS with the timer enabled', () => {
+  const context = app();
+  vm.runInContext(`
+    const data = {
+      medicines: [{ id: 'm', type: 'timer' }],
+      events: [{ id: 'e', medId: 'm', medType: 'timer', time: Date.now() }]
+    };
+    migrateLegacyTimers(data);
+    state.medicines = data.medicines;
+    state.events = data.events;
+  `, context);
+  assert.equal(vm.runInContext('state.medicines[0].type', context), 'optional');
+  assert.equal(vm.runInContext('state.medicines[0].timerEnabled', context), true);
+  assert.equal(vm.runInContext('state.events[0].timer', context), true);
+});
+
+test('timer is an independent opt-in for regular and SOS medicines', () => {
+  const context = app();
+  vm.runInContext(`
+    state.medicines = [
+      { id: 'regular', name: 'קבועה', type: 'regular', category: 'א', timerEnabled: true },
+      { id: 'sos', name: 'SOS', type: 'optional', category: 'ב', timerEnabled: false }
+    ];
+    recordIntakes([state.medicines[0]]);
+    recordIntakes([state.medicines[1]]);
+  `, context);
+  assert.equal(vm.runInContext('state.events[0].timer', context), true);
+  assert.equal(vm.runInContext('state.events[1].timer', context), false);
+  assert.equal(vm.runInContext('state.events[0].medType', context), 'regular');
+  assert.equal(vm.runInContext('state.events[1].medType', context), 'optional');
+});
+
+test('feedback is prompted only for the latest intake and stops after 12 hours', () => {
+  const context = app();
+  vm.runInContext(`
+    const prompt = { hidden: true, innerHTML: '' };
+    document.querySelector = selector => selector === '#feedback-prompt' ? prompt : { open: false };
+    state.medicines = [{ id: 'm', feedbackEnabled: true }];
+    const now = Date.now();
+    const older = { id: 'older', medId: 'm', time: now - 60 * 60000, feedbackDue: now - 1 };
+    const latest = { id: 'latest', medId: 'm', time: now - 50 * 60000, feedbackDue: now - 1 };
+    state.events = [older, latest];
+    renderFeedbackPrompt();
+    const latestPrompt = !prompt.hidden && prompt.innerHTML.includes('data-id="latest"')
+      && !prompt.innerHTML.includes('data-id="older"');
+    older.time = now - 14 * 60 * 60000;
+    latest.time = now - 12 * 60 * 60000 - 1;
+    renderFeedbackPrompt();
+    const expiredPromptHidden = prompt.hidden;
+  `, context);
+  assert.equal(vm.runInContext('latestPrompt', context), true);
+  assert.equal(vm.runInContext('expiredPromptHidden', context), true);
+});
+
+test('web feedback notification is reserved for the latest intake', () => {
+  const context = app();
+  vm.runInContext(`
+    const now = Date.now();
+    state.medicines = [{ id: 'm', type: 'optional', feedbackEnabled: true }];
+    state.events = [
+      { id: 'older', medId: 'm', time: now - 60 * 60000, feedbackDue: now - 1 },
+      { id: 'latest', medId: 'm', time: now - 50 * 60000, feedbackDue: now - 1 }
+    ];
+    realCheckReminders();
+  `, context);
+  assert.equal(vm.runInContext('state.events[0].feedbackNotified', context), undefined);
+  assert.equal(vm.runInContext('state.events[1].feedbackNotified', context), true);
+});
+
+test('a stale response action cannot rate an older or expired intake', () => {
+  const context = app();
+  vm.runInContext(`
+    const now = Date.now();
+    state.medicines = [{ id: 'm', feedbackEnabled: true }];
+    state.events = [
+      { id: 'older', medId: 'm', time: now - 60 * 60000 },
+      { id: 'latest', medId: 'm', time: now - 50 * 60000 }
+    ];
+    addFeedback('older', 5);
+    state.events[1].time = now - 12 * 60 * 60000 - 1;
+    addFeedback('latest', 5);
+  `, context);
+  assert.equal(vm.runInContext('state.feedback.length', context), 0);
+});
+
 test('required progress counts scheduled pack slots and independent regular medicines without double counting', () => {
   const context = app();
   vm.runInContext(`

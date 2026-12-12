@@ -217,7 +217,7 @@ public final class ReminderReceiver extends BroadcastReceiver {
                     .put("medType", med.optString("type")).put("category", category(med))
                     .put("time", now).put("stockChange", adjustment == null ? JSONObject.NULL : adjustment).put("packName", packName).put("packId", packId)
                     .put("feedbackDue", med.optBoolean("feedbackEnabled", false) ? now + 45 * 60000L : JSONObject.NULL)
-                    .put("override", false).put("timer", "timer".equals(med.optString("type")))
+                    .put("override", false).put("timer", med.optBoolean("timerEnabled") || "timer".equals(med.optString("type")))
                     .put("timerHours", med.isNull("timerHours") ? JSONObject.NULL : med.opt("timerHours"));
             events.put(event);
         }
@@ -272,7 +272,9 @@ public final class ReminderReceiver extends BroadcastReceiver {
                             JSONObject rating = feedback.optJSONObject(i);
                             if (rating != null && event.optString("id").equals(rating.optString("eventId"))) rated = true;
                         }
-                        if (event == null || event.optBoolean("feedbackNotified") || rated || med == null || med.optBoolean("archived") || !med.optBoolean("feedbackEnabled", false)) {
+                        if (event == null || event.optBoolean("feedbackNotified") || rated || med == null
+                                || med.optBoolean("archived") || !med.optBoolean("feedbackEnabled", false)
+                                || !ReminderScheduler.feedbackEligible(state.optJSONArray("events"), event, System.currentTimeMillis())) {
                             ReminderScheduler.reschedule(context, state);
                             return;
                         }

@@ -64,6 +64,53 @@ public class ReminderActionTest {
         assertEquals("home", saved.getJSONArray("events").getJSONObject(0).getJSONObject("stockChange").getString("source"));
     }
 
+    @Test public void regularMedicineCanOptIntoTimer() throws Exception {
+        JSONObject state = state(0);
+        state.getJSONArray("medicines").getJSONObject(0).put("timerEnabled", true);
+        assertTrue(Store.write(context, state));
+        action(ReminderScheduler.ACTION_TAKE, notificationToken(state));
+        JSONObject event = Store.state(context).getJSONArray("events").getJSONObject(0);
+        assertEquals("regular", event.getString("medType"));
+        assertTrue(event.getBoolean("timer"));
+    }
+
+    @Test public void feedbackReminderOnlySchedulesForLatestIntake() throws Exception {
+        JSONObject state = state(0);
+        state.getJSONArray("medicines").getJSONObject(0).put("feedbackEnabled", true);
+        long now = System.currentTimeMillis();
+        state.getJSONArray("events")
+                .put(new JSONObject().put("id", "older").put("medId", "a").put("time", now - 60 * 60000L)
+                        .put("feedbackDue", now - 15 * 60000L))
+                .put(new JSONObject().put("id", "latest").put("medId", "a").put("time", now - 50 * 60000L)
+                        .put("feedbackDue", now + 10 * 60000L));
+        ReminderScheduler.reschedule(context, state);
+        JSONObject times = new JSONObject(Store.prefs(context).getString("scheduledTimes", "{}"));
+        assertFalse(times.has("feedback:older"));
+        assertTrue(times.has("feedback:latest"));
+    }
+
+    @Test public void feedbackReminderExpiresAfterTwelveHours() throws Exception {
+        JSONObject state = state(0);
+        state.getJSONArray("medicines").getJSONObject(0).put("feedbackEnabled", true);
+        long now = System.currentTimeMillis();
+        state.getJSONArray("events").put(new JSONObject().put("id", "expired").put("medId", "a")
+                .put("time", now - ReminderScheduler.FEEDBACK_MAX_AGE_MS - 1).put("feedbackDue", now - 60000L));
+        ReminderScheduler.reschedule(context, state);
+        JSONObject times = new JSONObject(Store.prefs(context).getString("scheduledTimes", "{}"));
+        assertFalse(times.has("feedback:expired"));
+    }
+
+    @Test public void onlyMostRecentIntakeWithinTwelveHoursIsFeedbackEligible() throws Exception {
+        long now = System.currentTimeMillis();
+        JSONObject older = new JSONObject().put("id", "older").put("medId", "a").put("time", now - 60 * 60000L);
+        JSONObject latest = new JSONObject().put("id", "latest").put("medId", "a").put("time", now - 50 * 60000L);
+        JSONArray events = new JSONArray().put(older).put(latest);
+        assertFalse(ReminderScheduler.feedbackEligible(events, older, now));
+        assertTrue(ReminderScheduler.feedbackEligible(events, latest, now));
+        latest.put("time", now - ReminderScheduler.FEEDBACK_MAX_AGE_MS - 1);
+        assertFalse(ReminderScheduler.feedbackEligible(events, latest, now));
+    }
+
     @Test public void snoozeUsesConfiguredInterval() throws Exception {
         JSONObject state = state(0);
         assertTrue(Store.write(context, state));
@@ -250,8 +297,10 @@ public class ReminderActionTest {
 
     @Test public void feedbackReminderRequiresOptInAndDisablingCancelsIt() throws Exception {
         JSONObject state = state(0);
-        long due = System.currentTimeMillis() + 60000;
-        state.getJSONArray("events").put(new JSONObject().put("id", "event").put("medId", "a").put("feedbackDue", due));
+        long taken = System.currentTimeMillis();
+        long due = taken + 60000;
+        state.getJSONArray("events").put(new JSONObject().put("id", "event").put("medId", "a")
+                .put("time", taken).put("feedbackDue", due));
         ReminderScheduler.reschedule(context, state);
         assertFalse(new JSONObject(Store.prefs(context).getString("scheduledTimes", "{}")).has("feedback:event"));
         state.getJSONArray("medicines").getJSONObject(0).put("feedbackEnabled", true);
