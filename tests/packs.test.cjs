@@ -19,6 +19,91 @@ function app() {
   return context;
 }
 
+test('legacy timer medicines migrate to SOS with the timer enabled', () => {
+  const context = app();
+  vm.runInContext(`
+    const data = {
+      medicines: [{ id: 'm', type: 'timer' }],
+      events: [{ id: 'e', medId: 'm', medType: 'timer', time: Date.now() }]
+    };
+    migrateLegacyTimers(data);
+    state.medicines = data.medicines;
+    state.events = data.events;
+  `, context);
+  assert.equal(vm.runInContext('state.medicines[0].type', context), 'optional');
+  assert.equal(vm.runInContext('state.medicines[0].timerEnabled', context), true);
+  assert.equal(vm.runInContext('state.events[0].timer', context), true);
+});
+
+test('timer is an independent opt-in for regular and SOS medicines', () => {
+  const context = app();
+  vm.runInContext(`
+    state.medicines = [
+      { id: 'regular', name: 'קבועה', type: 'regular', category: 'א', timerEnabled: true },
+      { id: 'sos', name: 'SOS', type: 'optional', category: 'ב', timerEnabled: false }
+    ];
+    recordIntakes([state.medicines[0]]);
+    recordIntakes([state.medicines[1]]);
+  `, context);
+  assert.equal(vm.runInContext('state.events[0].timer', context), true);
+  assert.equal(vm.runInContext('state.events[1].timer', context), false);
+  assert.equal(vm.runInContext('state.events[0].medType', context), 'regular');
+  assert.equal(vm.runInContext('state.events[1].medType', context), 'optional');
+});
+
+test('feedback is prompted only for the latest intake and stops after 12 hours', () => {
+  const context = app();
+  vm.runInContext(`
+    const prompt = { hidden: true, innerHTML: '' };
+    document.querySelector = selector => selector === '#feedback-prompt' ? prompt : { open: false };
+    state.medicines = [{ id: 'm', feedbackEnabled: true }];
+    const now = Date.now();
+    const older = { id: 'older', medId: 'm', time: now - 60 * 60000, feedbackDue: now - 1 };
+    const latest = { id: 'latest', medId: 'm', time: now - 50 * 60000, feedbackDue: now - 1 };
+    state.events = [older, latest];
+    renderFeedbackPrompt();
+    const latestPrompt = !prompt.hidden && prompt.innerHTML.includes('data-id="latest"')
+      && !prompt.innerHTML.includes('data-id="older"');
+    older.time = now - 14 * 60 * 60000;
+    latest.time = now - 12 * 60 * 60000 - 1;
+    renderFeedbackPrompt();
+    const expiredPromptHidden = prompt.hidden;
+  `, context);
+  assert.equal(vm.runInContext('latestPrompt', context), true);
+  assert.equal(vm.runInContext('expiredPromptHidden', context), true);
+});
+
+test('web feedback notification is reserved for the latest intake', () => {
+  const context = app();
+  vm.runInContext(`
+    const now = Date.now();
+    state.medicines = [{ id: 'm', type: 'optional', feedbackEnabled: true }];
+    state.events = [
+      { id: 'older', medId: 'm', time: now - 60 * 60000, feedbackDue: now - 1 },
+      { id: 'latest', medId: 'm', time: now - 50 * 60000, feedbackDue: now - 1 }
+    ];
+    realCheckReminders();
+  `, context);
+  assert.equal(vm.runInContext('state.events[0].feedbackNotified', context), undefined);
+  assert.equal(vm.runInContext('state.events[1].feedbackNotified', context), true);
+});
+
+test('a stale response action cannot rate an older or expired intake', () => {
+  const context = app();
+  vm.runInContext(`
+    const now = Date.now();
+    state.medicines = [{ id: 'm', feedbackEnabled: true }];
+    state.events = [
+      { id: 'older', medId: 'm', time: now - 60 * 60000 },
+      { id: 'latest', medId: 'm', time: now - 50 * 60000 }
+    ];
+    addFeedback('older', 5);
+    state.events[1].time = now - 12 * 60 * 60000 - 1;
+    addFeedback('latest', 5);
+  `, context);
+  assert.equal(vm.runInContext('state.feedback.length', context), 0);
+});
+
 test('required progress counts scheduled pack slots and independent regular medicines without double counting', () => {
   const context = app();
   vm.runInContext(`
@@ -235,6 +320,100 @@ test('undo restores only the selected medicine and keeps the pack locked', () =>
   assert.equal(vm.runInContext("Inventory.total(state.medicines[1], 'home')", context), 4);
   assert.equal(vm.runInContext('state.events.length', context), 1);
   assert.equal(vm.runInContext("Boolean(packTakenToday('p'))", context), true);
+});
+
+test('packs use independent quantities, inherit updated defaults, and undo the actual stock debit', () => {
+  const context = app();
+  vm.runInContext(`
+    state.medicines = [{ id: 'a', name: 'א', type: 'regular', category: 'א', quantity: 1, stock: 10 }];
+    state.packs = [
+      { id: 'morning', name: 'בוקר', medIds: ['a'], quantities: { a: 2 } },
+      { id: 'evening', name: 'ערב', medIds: ['a'], quantities: { a: 3 } },
+      { id: 'legacy', name: 'רגילה', medIds: ['a'] }
+    ];
+    state.medicines[0].quantity = 4;
+    recordIntakes(state.medicines, 'בוקר', false, '', 'morning');
+  `, context);
+  assert.equal(vm.runInContext("intakeQuantity(state.medicines[0], state.packs[1])", context), 3);
+  assert.equal(vm.runInContext("intakeQuantity(state.medicines[0], state.packs[2])", context), 4);
+  assert.equal(vm.runInContext('state.events[0].quantity', context), 2);
+  assert.equal(vm.runInContext("Inventory.total(state.medicines[0], 'home')", context), 8);
+  vm.runInContext("state.packs[0].quantities.a = 5; undoEvent(state.events[0].id);", context);
+  assert.equal(vm.runInContext("Inventory.total(state.medicines[0], 'home')", context), 10);
+});
+
+test('the same medicine can be recorded in two packs with different quantities', () => {
+  const context = app();
+  vm.runInContext(`
+    state.medicines = [{ id: 'a', name: 'א', type: 'regular', category: 'א', quantity: 1, stock: 10 }];
+    state.packs = [
+      { id: 'morning', name: 'בוקר', medIds: ['a'], quantities: { a: 2 } },
+      { id: 'evening', name: 'ערב', medIds: ['a'], quantities: { a: 3 } }
+    ];
+    let warning = '';
+    showModal = (title, body) => { warning = body; };
+    recordIntakes(state.medicines, 'בוקר', false, '', 'morning');
+    recordIntakes(state.medicines, 'ערב', false, '', 'evening');
+  `, context);
+  assert.equal(vm.runInContext('state.events.length', context), 1);
+  assert.match(vm.runInContext('warning', context), /נטילה היום/);
+  vm.runInContext("recordIntakes(state.medicines, 'ערב', true, '', 'evening');", context);
+  assert.deepEqual(Array.from(vm.runInContext('state.events.map(event => event.quantity)', context)), [2, 3]);
+  assert.equal(vm.runInContext("Inventory.total(state.medicines[0], 'home')", context), 5);
+  vm.runInContext("undoEvent(state.events.find(event => event.packId === 'evening').id);", context);
+  assert.equal(vm.runInContext("Inventory.total(state.medicines[0], 'home')", context), 8);
+});
+
+test('pack quantity drives stock warning and override records the actual shortfall', () => {
+  const context = app();
+  vm.runInContext(`
+    state.medicines = [{ id: 'a', name: 'א', type: 'regular', quantity: 1, stock: 2 }];
+    state.packs = [{ id: 'p', name: 'בוקר', medIds: ['a'], quantities: { a: 3 } }];
+    let warning = '';
+    showModal = (title, body) => { warning = body; };
+    recordIntakes(state.medicines, 'בוקר', false, '', 'p');
+  `, context);
+  assert.match(vm.runInContext('warning', context), /3/);
+  assert.equal(vm.runInContext('state.events.length', context), 0);
+  vm.runInContext("recordIntakes(state.medicines, 'בוקר', true, '', 'p');", context);
+  assert.equal(vm.runInContext('state.events[0].quantity', context), 3);
+  assert.equal(vm.runInContext('state.events[0].stockChange.shortfall', context), 1);
+  assert.equal(vm.runInContext('state.events[0].stockChange.amount', context), 2);
+});
+
+test('invalid overrides cannot record a medication intake', () => {
+  const context = app();
+  vm.runInContext(`
+    state.medicines = [{ id: 'a', name: 'א', quantity: 1, stock: 5 }];
+    state.packs = [{ id: 'p', medIds: ['a'], quantities: { a: 0 } }];
+    let message = '';
+    showToast = text => { message = text; };
+    recordIntakes(state.medicines, '', false, '', 'p');
+  `, context);
+  assert.equal(vm.runInContext('state.events.length', context), 0);
+  assert.match(vm.runInContext('message', context), /אינה תקינה/);
+});
+
+test('import accepts old backups and rejects invalid pack quantities without replacing state', async () => {
+  const context = app();
+  await vm.runInContext(`importData({ text: async () => JSON.stringify({
+    medicines: [{ id: 'a', quantity: 2 }], events: [], packs: [{ id: 'p', medIds: ['a'] }]
+  }) })`, context);
+  assert.equal(vm.runInContext("intakeQuantity(state.medicines[0], state.packs[0])", context), 2);
+  await vm.runInContext(`importData({ text: async () => JSON.stringify({
+    medicines: [{ id: 'b' }], events: [], packs: [{ id: 'p', medIds: ['b'], quantities: { b: -1 } }]
+  }) })`, context);
+  assert.equal(vm.runInContext("state.medicines[0].id", context), 'a');
+});
+
+test('archiving removes the override so re-adding a medicine inherits its default', () => {
+  const context = app();
+  vm.runInContext(`
+    state.medicines = [{ id: 'a', name: 'א', quantity: 1 }];
+    state.packs = [{ id: 'p', medIds: ['a'], quantities: { a: 2 } }];
+    archiveMedicine('a');
+  `, context);
+  assert.equal(vm.runInContext("Object.hasOwn(state.packs[0].quantities, 'a')", context), false);
 });
 
 test('missed days use schedule history and never mark the current day', () => {

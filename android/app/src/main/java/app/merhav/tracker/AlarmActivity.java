@@ -120,7 +120,7 @@ public final class AlarmActivity extends Activity {
                     try {
                         JSONObject current = Store.state(this);
                         ArrayList<JSONObject> meds = ReminderReceiver.medicines(current, key);
-                        if (!ReminderScheduler.exists(current, key) || meds.isEmpty() || !ReminderReceiver.safe(current, meds, System.currentTimeMillis()) || ReminderReceiver.packContainsTakenMedicine(current, key, System.currentTimeMillis()) || !ReminderReceiver.hasInventory(current, meds)) {
+                        if (!ReminderScheduler.exists(current, key) || meds.isEmpty() || !ReminderReceiver.safe(current, meds, System.currentTimeMillis()) || ReminderReceiver.packContainsTakenMedicine(current, key, System.currentTimeMillis()) || !ReminderReceiver.hasInventory(current, meds, key)) {
                             startActivity(new Intent(this, MainActivity.class).putExtra("key", key));
                             finish();
                             return;

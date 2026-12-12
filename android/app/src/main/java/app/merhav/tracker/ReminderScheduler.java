@@ -22,6 +22,7 @@ import java.util.Locale;
 import java.util.UUID;
 
 final class ReminderScheduler {
+    static final long FEEDBACK_MAX_AGE_MS = 12L * 60 * 60 * 1000;
     static final String CHANNEL_MED = "medications";
     static final String CHANNEL_PACK = "pack_alarms";
     static final String CHANNEL_TIMER = "medication_timers";
@@ -37,6 +38,32 @@ final class ReminderScheduler {
             if (item != null && id.equals(item.optString("id"))) return item;
         }
         return null;
+    }
+
+    static boolean isLatestIntake(JSONArray events, JSONObject event) {
+        if (events == null || event == null) return false;
+        String id = event.optString("id");
+        String medId = event.optString("medId");
+        long time = event.optLong("time", 0);
+        int eventIndex = -1;
+        for (int i = 0; i < events.length(); i++) {
+            JSONObject item = events.optJSONObject(i);
+            if (item != null && id.equals(item.optString("id"))) eventIndex = i;
+        }
+        if (eventIndex < 0) return false;
+        for (int i = 0; i < events.length(); i++) {
+            JSONObject item = events.optJSONObject(i);
+            if (item != null && medId.equals(item.optString("medId"))
+                    && (item.optLong("time", 0) > time
+                    || (item.optLong("time", 0) == time && i > eventIndex))) return false;
+        }
+        return true;
+    }
+
+    static boolean feedbackEligible(JSONArray events, JSONObject event, long now) {
+        long taken = event == null ? 0 : event.optLong("time", 0);
+        return taken > 0 && now >= taken && now - taken <= FEEDBACK_MAX_AGE_MS
+                && isLatestIntake(events, event);
     }
 
     private static PendingIntent broadcast(Context context, String action, String key) {
@@ -178,7 +205,8 @@ final class ReminderScheduler {
         JSONArray feedback = state.optJSONArray("feedback");
         if (events != null) for (int i = 0; i < events.length(); i++) {
             JSONObject event = events.optJSONObject(i);
-            if (event == null || event.optLong("feedbackDue", 0) <= 0 || event.optBoolean("feedbackNotified")) continue;
+            if (event == null || event.optLong("feedbackDue", 0) <= 0 || event.optBoolean("feedbackNotified")
+                    || !feedbackEligible(events, event, System.currentTimeMillis())) continue;
             JSONObject med = find(medicines, event.optString("medId"));
             if (med == null || med.optBoolean("archived") || !med.optBoolean("feedbackEnabled", false)) continue;
             boolean rated = false;
@@ -200,7 +228,8 @@ final class ReminderScheduler {
             JSONObject event = events.optJSONObject(i);
             if (event == null) continue;
             JSONObject med = find(medicines, event.optString("medId"));
-            boolean timer = event.has("timer") ? event.optBoolean("timer") : med != null && "timer".equals(med.optString("type"));
+            boolean timer = event.has("timer") ? event.optBoolean("timer")
+                    : med != null && (med.optBoolean("timerEnabled") || "timer".equals(med.optString("type")));
             long taken = event.optLong("time", 0);
             if (!timer || taken <= 0) continue;
             validTimerIds.add(event.optString("id"));
@@ -384,8 +413,22 @@ final class ReminderScheduler {
             JSONObject current = find(after.optJSONArray("alarms"), old.optString("id"));
             JSONObject oldPack = find(before.optJSONArray("packs"), old.optString("packId"));
             JSONObject newPack = current == null ? null : find(after.optJSONArray("packs"), current.optString("packId"));
+            boolean changedDefaultQuantity = false;
+            JSONArray members = oldPack == null ? null : oldPack.optJSONArray("medIds");
+            JSONObject quantities = newPack == null ? null : newPack.optJSONObject("quantities");
+            if (members != null) for (int j = 0; j < members.length(); j++) {
+                String medId = members.optString(j);
+                JSONObject oldMed = find(oldMedicines, medId);
+                JSONObject newMed = find(after.optJSONArray("medicines"), medId);
+                if ((quantities == null || !quantities.has(medId)) && oldMed != null && newMed != null
+                        && !oldMed.optString("quantity").equals(newMed.optString("quantity"))) {
+                    changedDefaultQuantity = true;
+                }
+            }
             if (current == null || !current.optBoolean("enabled")
                     || oldPack == null || newPack == null || !oldPack.optString("medIds").equals(newPack.optString("medIds"))
+                    || !oldPack.optString("quantities").equals(newPack.optString("quantities"))
+                    || changedDefaultQuantity
                     || !old.optString("packId").equals(current.optString("packId"))
                     || !old.optString("time").equals(current.optString("time"))
                     || !old.optString("days").equals(current.optString("days"))
@@ -409,7 +452,9 @@ final class ReminderScheduler {
                 JSONObject rating = feedback.optJSONObject(j);
                 if (rating != null && id.equals(rating.optString("eventId"))) rated = true;
             }
-            if (current == null || medicine == null || medicine.optBoolean("archived") || !medicine.optBoolean("feedbackEnabled", false) || rated) {
+            if (current == null || medicine == null || medicine.optBoolean("archived")
+                    || !medicine.optBoolean("feedbackEnabled", false) || rated
+                    || !isLatestIntake(after.optJSONArray("events"), current)) {
                 keys.add("feedback:" + id);
             }
         }
