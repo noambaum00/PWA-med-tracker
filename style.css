@@ -86,12 +86,11 @@ h2 { font-size: 19px; margin-bottom: 0; }
 .pack-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 15px; }
 .pack-card-actions { display: flex; flex-direction: column; gap: 4px; }
 .pack-content { min-width: 0; }
-.pack-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-.medicine-pill { min-height: 40px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--mint); color: var(--green); font-size: 12px; font-weight: 700; }
 .primary-button:disabled { background: #d7ddda; color: #64716b; box-shadow: none; cursor: not-allowed; }
-.medicine-group { background: var(--white); border: 1px solid var(--line); border-radius: 18px; padding: 14px; }
-.medicine-group summary { cursor: pointer; font-weight: 700; }
-.medicine-group .medicine-list { margin-top: 12px; }
+.medicine-group { grid-column: 1 / -1; min-width: 0; background: var(--white); border: 1px solid var(--line); border-radius: 18px; padding: 0 14px; }
+.medicine-group summary { min-height: 44px; padding-block: 12px; cursor: pointer; font-weight: 700; overflow-wrap: anywhere; }
+.medicine-group > .form-hint { margin: 0 0 8px; }
+.medicine-group .medicine-list { margin-bottom: 14px; }
 .history-load { margin-top: 14px; width: 100%; }
 .pinned-timers { margin-bottom: 22px; }
 .pinned-timers h2 { margin-bottom: 12px; }

@@ -158,6 +158,19 @@ public class ReminderActionTest {
         assertEquals(due, new JSONObject(Store.prefs(context).getString("scheduledTimes", "{}")).getLong("med:a"));
     }
 
+    @Test public void groupedMedicineReminderRequiresOptInAndStopsAfterIntake() throws Exception {
+        JSONObject data = state(0);
+        JSONObject med = data.getJSONArray("medicines").getJSONObject(0);
+        med.put("type", "regular").put("reminderTime", "08:00");
+        data.getJSONArray("packs").put(new JSONObject().put("id", "p").put("medIds", new JSONArray().put("a")));
+        assertFalse(ReminderScheduler.exists(data, "med:a"));
+        med.put("remindInPack", true);
+        assertTrue(ReminderScheduler.exists(data, "med:a"));
+        data.getJSONArray("events").put(new JSONObject().put("medId", "a").put("time", System.currentTimeMillis()));
+        assertFalse(ReminderScheduler.exists(data, "med:a"));
+        assertTrue(ReminderScheduler.hasMedicineReminder(data, med));
+    }
+
     @Test public void archivedMedicineStopsRemindersAndEmptyPackCannotFire() throws Exception {
         JSONObject before = state(0);
         before.getJSONArray("medicines").getJSONObject(0).put("reminderTime", "08:00").put("feedbackEnabled", true);
