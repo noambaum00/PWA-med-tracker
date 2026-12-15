@@ -14,13 +14,16 @@ const DEFAULT_STATE = { medicines: [], packs: [], alarms: [], events: [], skips:
 const nativeApp = typeof window.MerhavAndroid !== 'undefined' ? window.MerhavAndroid : null;
 let nativeRevision = 0;
 
-window.merhavNativeApplyBottomInset = inset => {
-  const pixels = Number(inset);
-  if (!Number.isFinite(pixels) || pixels < 0) {
-    console.error('Invalid Android navigation inset:', inset);
+window.merhavNativeApplyInsets = (top, bottom) => {
+  const topPixels = Number(top);
+  const bottomPixels = Number(bottom);
+  if (![topPixels, bottomPixels].every(pixels => Number.isFinite(pixels) && pixels >= 0)) {
+    console.error('Invalid Android system insets:', { top, bottom });
     return;
   }
-  document.documentElement.style.setProperty('--native-safe-bottom', `${pixels}px`);
+  const rootStyle = document.documentElement.style;
+  rootStyle.setProperty('--native-safe-top', `${topPixels}px`);
+  rootStyle.setProperty('--native-safe-bottom', `${bottomPixels}px`);
 };
 
 function migrateLegacyFeedback(data) {

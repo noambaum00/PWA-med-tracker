@@ -13,7 +13,9 @@
   --red: #b64242;
   --red-bg: #fff0ef;
   --button-text: #fff;
+  --native-safe-top: 0px;
   --native-safe-bottom: 0px;
+  --safe-top: max(env(safe-area-inset-top, 0px), var(--native-safe-top));
   --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--native-safe-bottom));
   font-family: Heebo, "Segoe UI", Arial, sans-serif;
   font-synthesis: none;
@@ -54,7 +56,7 @@
 body { margin: 0; min-height: 100vh; background: var(--paper); color: var(--ink); }
 button, input, select, textarea { font: inherit; }
 button { cursor: pointer; }
-.topbar { height: 64px; display: flex; align-items: center; justify-content: space-between; padding: 0 max(20px, calc((100vw - 760px) / 2)); background: var(--paper); position: sticky; top: 0; z-index: 4; border-bottom: 1px solid var(--line); }
+.topbar { height: calc(64px + var(--safe-top)); display: flex; align-items: center; justify-content: space-between; padding: var(--safe-top) max(20px, calc((100vw - 760px) / 2)) 0; background: var(--paper); position: sticky; top: 0; z-index: 4; border-bottom: 1px solid var(--line); }
 .brand { display: flex; align-items: center; gap: 9px; color: var(--ink); text-decoration: none; font-weight: 800; font-size: 20px; letter-spacing: -.4px; }
 .brand-mark { display: grid; place-items: center; background: var(--green); color: var(--button-text); width: 30px; height: 30px; border-radius: 11px; font-size: 18px; }
 .icon-button { border: 0; border-radius: 50%; width: 40px; height: 40px; background: var(--mint); color: var(--green); font-size: 20px; }

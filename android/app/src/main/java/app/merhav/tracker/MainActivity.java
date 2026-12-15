@@ -50,7 +50,8 @@ public final class MainActivity extends Activity {
     private boolean awaitingExactPermission;
     private String soundPickerTarget;
     private OnBackInvokedCallback backInvokedCallback;
-    private int navigationBarInset;
+    private float statusBarInset;
+    private float navigationBarInset;
 
     @Override public void onCreate(Bundle bundle) {
         super.onCreate(bundle);
@@ -141,8 +142,10 @@ public final class MainActivity extends Activity {
         content.setOnApplyWindowInsetsListener((view, insets) -> {
             android.graphics.Insets safeInsets = insets.getInsets(
                     WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            navigationBarInset = safeInsets.bottom;
-            view.setPadding(safeInsets.left, safeInsets.top, safeInsets.right, 0);
+            float density = getResources().getDisplayMetrics().density;
+            statusBarInset = safeInsets.top / density;
+            navigationBarInset = safeInsets.bottom / density;
+            view.setPadding(safeInsets.left, 0, safeInsets.right, 0);
             applyBottomInsetToPage();
             return insets;
         });
@@ -151,8 +154,8 @@ public final class MainActivity extends Activity {
 
     private void applyBottomInsetToPage() {
         if (!ready || web == null) return;
-        web.evaluateJavascript("if(window.merhavNativeApplyBottomInset)window.merhavNativeApplyBottomInset("
-                + navigationBarInset + ")", null);
+        web.evaluateJavascript("if(window.merhavNativeApplyInsets)window.merhavNativeApplyInsets("
+                + statusBarInset + "," + navigationBarInset + ")", null);
     }
 
     private void applySystemBarsAppearance(boolean dark) {

@@ -9,7 +9,10 @@ function app() {
   const context = vm.createContext({
     window: {}, crypto, structuredClone, console, Date, Intl, setTimeout, clearTimeout, confirm: () => true,
     localStorage: { getItem: () => null, setItem: () => {} },
-    document: { querySelector: () => ({ open: false, addEventListener() {} }) }
+    document: {
+      documentElement: { style: { values: {}, setProperty(name, value) { this.values[name] = value; } } },
+      querySelector: () => ({ open: false, addEventListener() {} })
+    }
   });
   const root = path.join(__dirname, '..');
   vm.runInContext(fs.readFileSync(path.join(root, 'inventory.js'), 'utf8'), context);
@@ -18,6 +21,13 @@ function app() {
   vm.runInContext("const realCheckReminders = checkReminders; save = () => true; render = () => {}; checkReminders = () => {}; showToast = () => {}; closeModal = () => {};", context);
   return context;
 }
+
+test('native system insets update CSS safe areas for the top bar and bottom navigation', () => {
+  const context = app();
+  vm.runInContext('window.merhavNativeApplyInsets(28, 48)', context);
+  assert.equal(vm.runInContext("document.documentElement.style.values['--native-safe-top']", context), '28px');
+  assert.equal(vm.runInContext("document.documentElement.style.values['--native-safe-bottom']", context), '48px');
+});
 
 test('legacy timer medicines migrate to SOS with the timer enabled', () => {
   const context = app();
