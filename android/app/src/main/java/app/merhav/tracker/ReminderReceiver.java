@@ -214,6 +214,7 @@ public final class ReminderReceiver extends BroadcastReceiver {
             JSONObject event = new JSONObject().put("id", UUID.randomUUID().toString()).put("groupId", group)
                     .put("medId", med.optString("id")).put("medName", med.optString("name"))
                     .put("dose", med.optString("dose", "").isEmpty() ? "מינון לא צוין" : med.optString("dose")).put("quantity", requested)
+                    .put("unit", med.optString("unit", "unit"))
                     .put("medType", med.optString("type")).put("category", category(med))
                     .put("time", now).put("stockChange", adjustment == null ? JSONObject.NULL : adjustment).put("packName", packName).put("packId", packId)
                     .put("feedbackDue", med.optBoolean("feedbackEnabled", false) ? now + 45 * 60000L : JSONObject.NULL)

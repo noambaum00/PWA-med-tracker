@@ -51,6 +51,21 @@ test('timer is an independent opt-in for regular and SOS medicines', () => {
   assert.equal(vm.runInContext('state.events[1].medType', context), 'optional');
 });
 
+test('intake log preserves and formats medication units', () => {
+  const context = app();
+  const output = vm.runInContext(`
+    state.medicines = [{ id: 'm', unit: 'capsule' }, { id: 'legacy' }];
+    [
+      renderLogCard({ medId: 'm', medName: 'תרופה', quantity: 1, unit: 'tablet', time: Date.now() - 2 * 86400000 }),
+      renderLogCard({ medId: 'm', medName: 'תרופה', quantity: 2, unit: 'tablet', time: Date.now() - 2 * 86400000 }),
+      renderLogCard({ medId: 'legacy', medName: 'ישנה', quantity: 3, time: Date.now() - 2 * 86400000 })
+    ].join('\\n');
+  `, context);
+  assert.match(output, /1 טבליה/);
+  assert.match(output, /2 טבליות/);
+  assert.match(output, /3 יחידות/);
+});
+
 test('feedback is prompted only for the latest intake and stops after 12 hours', () => {
   const context = app();
   vm.runInContext(`
@@ -160,6 +175,18 @@ test('search retains selected pack medicines and next alarm ignores inactive rem
   assert.equal(vm.runInContext('selected.hidden', context), false);
   assert.equal(vm.runInContext('other.hidden', context), false);
   assert.equal(vm.runInContext('next.getHours()', context), 11);
+});
+
+test('next scheduled pack surfaces an overdue alarm before later reminders', () => {
+  const context = app();
+  vm.runInContext(`
+    state.alarms = [
+      { packId: 'p', time: '09:00', days: [1], enabled: true },
+      { packId: 'p', time: '18:00', days: [1], enabled: true }
+    ];
+    const next = nextPackAlarm({ id: 'p' }, new Date(2026, 0, 5, 12));
+  `, context);
+  assert.equal(vm.runInContext('next.getHours()', context), 9);
 });
 
 test('required progress counts scheduled pack slots and independent regular medicines without double counting', () => {

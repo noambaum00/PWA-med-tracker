@@ -36,7 +36,7 @@ public class ReminderActionTest {
 
     private JSONObject state(int max) throws Exception {
         JSONObject medicine = new JSONObject().put("id", "a").put("name", "בדיקה").put("type", "regular")
-                .put("category", "קבוצה").put("stock", 5).put("quantity", 2);
+                .put("category", "קבוצה").put("stock", 5).put("quantity", 2).put("unit", "tablet");
         return new JSONObject().put("medicines", new JSONArray().put(medicine)).put("events", new JSONArray())
                 .put("alarms", new JSONArray()).put("packs", new JSONArray()).put("feedback", new JSONArray())
                 .put("settings", new JSONObject().put("snoozeMinutes", 23))
@@ -64,6 +64,7 @@ public class ReminderActionTest {
         assertEquals(1, saved.getJSONArray("events").length());
         assertEquals(3.0, Inventory.total(saved.getJSONArray("medicines").getJSONObject(0), "home"), 0.001);
         assertEquals("home", saved.getJSONArray("events").getJSONObject(0).getJSONObject("stockChange").getString("source"));
+        assertEquals("tablet", saved.getJSONArray("events").getJSONObject(0).getString("unit"));
     }
 
     @Test public void regularMedicineCanOptIntoTimer() throws Exception {

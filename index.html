@@ -7,7 +7,7 @@
   <meta name="description" content="מעקב אישי ופשוט אחר תרופות, זמני נטילה והרגשה. הנתונים נשמרים במכשיר בלבד.">
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=18">
+  <link rel="stylesheet" href="./style.css?v=19">
   <title>מרווח — מעקב תרופות אישי</title>
 </head>
 <body>
@@ -25,9 +25,9 @@
         <div>
           <p class="eyebrow" id="today-label"></p>
           <h1 id="home-title">יום בקצב שלך</h1>
-          <p class="subtle">מעקב עדין, בלי לחץ. הנתונים נשארים אצלך.</p>
+          <p class="subtle">הנתונים נשארים אצלך.</p>
         </div>
-        <div class="day-progress" aria-label="התקדמות יומית">
+        <div class="day-progress" aria-label="התקדמות יומית" hidden>
           <span id="progress-value" dir="ltr">0/0</span>
           <small>נטילות חובה</small>
         </div>
@@ -79,6 +79,7 @@
         <button type="button" data-period="month">חודשי · 30 יום</button>
       </div>
       <dl id="stats-summary" class="stats-summary"></dl>
+      <p id="stats-summary-hint" class="form-hint stats-summary-hint"></p>
       <section class="stat-card"><h2>נטילות לאורך זמן</h2><div id="intake-chart" class="chart" role="img"></div></section>
       <section id="mood-heatmap" class="stat-card" hidden><h2>מפת הרגשה · 30 יום</h2><ul class="heatmap-grid" aria-label="ממוצע דירוג לכל יום"></ul><div class="heatmap-key"><span data-level="0">ללא דירוג</span><span data-level="1">1</span><span data-level="2">2</span><span data-level="3">3</span><span data-level="4">4</span><span data-level="5">5</span></div></section>
       <section class="stat-card"><h2>שימוש לפי תרופה</h2><details class="stats-filter" id="usage-filter"><summary>בחירת תרופות לגרף</summary><div class="field search-field"><label for="usage-search">חיפוש תרופה</label><input id="usage-search" type="search"></div><div id="medicine-filter" class="medicine-filter"></div></details><div id="medicine-stats" class="bar-list"></div></section>
@@ -86,7 +87,7 @@
     </section>
 
     <section class="view" id="view-inventory" aria-labelledby="inventory-title">
-      <div class="page-heading"><p class="eyebrow">הבית והתיק</p><h1 id="inventory-title">מלאי התרופות</h1><p class="subtle">חפיסות סגורות ויחידות פתוחות בבית, וכמות נפרדת בתיק.</p></div>
+      <div class="page-heading"><p class="eyebrow">הבית והתיק</p><h1 id="inventory-title">מלאי התרופות</h1><p class="subtle">חפיסות סגורות, מלאי פתוח בבית וכמות בתיק.</p></div>
       <div class="field search-field"><label for="inventory-search">חיפוש תרופה</label><input id="inventory-search" type="search" placeholder="שם, מינון או קטגוריה"></div>
       <div id="inventory-list" class="medicine-list"></div>
     </section>
@@ -94,9 +95,9 @@
     <section class="view" id="view-settings" aria-labelledby="settings-title">
       <div class="page-heading"><p class="eyebrow">בשליטה שלך</p><h1 id="settings-title">הגדרות</h1><p class="subtle">העדפות האפליקציה נשמרות במכשיר.</p></div>
       <div class="segmented settings-tabs" role="group" aria-label="סוג ההגדרות">
-        <button type="button" class="selected" data-settings-panel="app" aria-pressed="true">הגדרות אפליקציה</button>
-        <button type="button" data-settings-panel="medicines" aria-pressed="false">הגדרות תרופות</button>
-        <button type="button" data-settings-panel="timing" aria-pressed="false">זמנים והתראות</button>
+        <button type="button" class="selected" data-settings-panel="app" aria-label="הגדרות אפליקציה" title="הגדרות אפליקציה" aria-pressed="true">אפליקציה</button>
+        <button type="button" data-settings-panel="medicines" aria-label="הגדרות תרופות" title="הגדרות תרופות" aria-pressed="false">תרופות</button>
+        <button type="button" data-settings-panel="timing" aria-label="הגדרות זמנים והתראות" title="הגדרות זמנים והתראות" aria-pressed="false">זמנים</button>
       </div>
       <div data-settings-section="app">
       <section class="settings-card">
@@ -167,6 +168,6 @@
   <dialog id="modal" class="modal"><div id="modal-content"></div></dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="./inventory.js?v=13" defer></script>
-  <script src="./app.js?v=19" defer></script>
+  <script src="./app.js?v=20" defer></script>
 </body>
 </html>
