@@ -22,7 +22,7 @@
 
 ### בניית APK לבדיקה
 
-יש להתקין JDK 17 ו-Android SDK עם פלטפורמה 33. מתיקיית `android` יש להריץ:
+יש להתקין JDK 17 ו-Android SDK עם פלטפורמה 36. מתיקיית `android` יש להריץ:
 
 ```powershell
 .\gradlew.bat :app:testDebugUnitTest :app:assembleDebug

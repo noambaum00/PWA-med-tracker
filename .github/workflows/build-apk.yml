@@ -33,7 +33,7 @@ jobs:
 
       - name: Install Android SDK platform
         run: |
-          sdkmanager --install "platforms;android-33"
+          sdkmanager --install "platforms;android-36" "build-tools;35.0.0"
 
       - name: Run unit tests and build debug APK
         working-directory: android

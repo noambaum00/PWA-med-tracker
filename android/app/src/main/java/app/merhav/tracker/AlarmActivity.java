@@ -10,6 +10,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -63,12 +65,34 @@ public final class AlarmActivity extends Activity {
             int surface = dark ? 0xff202c26 : Color.WHITE;
             int ink = dark ? 0xffe9f2ec : 0xff20332c;
             int muted = dark ? 0xffa7b9af : 0xff687a71;
-            getWindow().setStatusBarColor(background);
-            getWindow().setNavigationBarColor(background);
-            getWindow().getDecorView().setSystemUiVisibility(dark ? 0 : android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+            if (Build.VERSION.SDK_INT >= 35) {
+                getWindow().setDecorFitsSystemWindows(false);
+                getWindow().setStatusBarColor(Color.TRANSPARENT);
+                getWindow().setNavigationBarColor(Color.TRANSPARENT);
+                WindowInsetsController controller = getWindow().getInsetsController();
+                if (controller != null) {
+                    int lightBars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                    controller.setSystemBarsAppearance(dark ? 0 : lightBars, lightBars);
+                }
+            } else {
+                getWindow().setStatusBarColor(background);
+                getWindow().setNavigationBarColor(background);
+                getWindow().getDecorView().setSystemUiVisibility(
+                        dark ? 0 : android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+            }
             ScrollView scroll = new ScrollView(this);
             scroll.setFillViewport(true);
             scroll.setBackgroundColor(background);
+            if (Build.VERSION.SDK_INT >= 35) {
+                scroll.setOnApplyWindowInsetsListener((view, insets) -> {
+                    android.graphics.Insets safeInsets = insets.getInsets(
+                            WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                    view.setPadding(safeInsets.left, safeInsets.top, safeInsets.right, safeInsets.bottom);
+                    return insets;
+                });
+                scroll.requestApplyInsets();
+            }
             LinearLayout layout = new LinearLayout(this);
             layout.setOrientation(LinearLayout.VERTICAL);
             layout.setGravity(Gravity.CENTER);

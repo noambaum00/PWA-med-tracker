@@ -727,6 +727,9 @@ function applyAppearance() {
   const dark = mode === 'dark' || (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   document.documentElement.dataset.accent = state.settings.accent || 'green';
+  if (window.MerhavAndroid && typeof window.MerhavAndroid.setSystemBarsAppearance === 'function') {
+    window.MerhavAndroid.setSystemBarsAppearance(dark);
+  }
 }
 
 function showView(name) {

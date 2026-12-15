@@ -7,12 +7,18 @@ import android.app.NotificationManager;
 import android.app.NotificationChannel;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.media.RingtoneManager;
 import android.util.Log;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 import android.webkit.JavascriptInterface;
 import android.webkit.JsResult;
 import android.webkit.MimeTypeMap;
@@ -43,6 +49,7 @@ public final class MainActivity extends Activity {
     private boolean ready;
     private boolean awaitingExactPermission;
     private String soundPickerTarget;
+    private OnBackInvokedCallback backInvokedCallback;
 
     @Override public void onCreate(Bundle bundle) {
         super.onCreate(bundle);
@@ -50,6 +57,12 @@ public final class MainActivity extends Activity {
         captureIntent(getIntent());
         web = new WebView(this);
         setContentView(web);
+        configureSystemBars(web);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            backInvokedCallback = this::handleBackPressed;
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, backInvokedCallback);
+        }
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -116,6 +129,47 @@ public final class MainActivity extends Activity {
             }
         });
         web.loadUrl(ORIGIN + "index.html");
+    }
+
+    private void configureSystemBars(View content) {
+        if (Build.VERSION.SDK_INT < 35) return;
+        getWindow().setDecorFitsSystemWindows(false);
+        getWindow().setStatusBarColor(Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(Color.TRANSPARENT);
+        content.setOnApplyWindowInsetsListener((view, insets) -> {
+            android.graphics.Insets safeInsets = insets.getInsets(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            view.setPadding(safeInsets.left, safeInsets.top, safeInsets.right, safeInsets.bottom);
+            return insets;
+        });
+        content.requestApplyInsets();
+    }
+
+    private void applySystemBarsAppearance(boolean dark) {
+        if (Build.VERSION.SDK_INT < 35) return;
+        WindowInsetsController controller = getWindow().getInsetsController();
+        if (controller == null) return;
+        int lightBars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        controller.setSystemBarsAppearance(dark ? 0 : lightBars, lightBars);
+    }
+
+    private void handleBackPressed() {
+        if (web == null) {
+            finish();
+            return;
+        }
+        web.evaluateJavascript("document.querySelector('#modal').open", result -> {
+            if ("true".equals(result)) web.evaluateJavascript("document.querySelector('#modal').close()", null);
+            else finish();
+        });
+    }
+
+    @Override protected void onDestroy() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && backInvokedCallback != null) {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backInvokedCallback);
+        }
+        super.onDestroy();
     }
 
     private void captureIntent(Intent intent) {
@@ -252,11 +306,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (web != null) web.evaluateJavascript("document.querySelector('#modal').open", result -> {
-            if ("true".equals(result)) web.evaluateJavascript("document.querySelector('#modal').close()", null);
-            else finish();
-        });
-        else super.onBackPressed();
+        handleBackPressed();
     }
 
     private final class Bridge {
@@ -313,6 +363,10 @@ public final class MainActivity extends Activity {
                 return new JSONObject().put("notifications", notifications).put("exact", ReminderScheduler.canSchedule(MainActivity.this))
                         .put("fullScreen", fullScreen).toString();
             } catch (JSONException error) { throw new IllegalStateException(error); }
+        }
+
+        @JavascriptInterface public void setSystemBarsAppearance(boolean dark) {
+            runOnUiThread(() -> MainActivity.this.applySystemBarsAppearance(dark));
         }
 
         @JavascriptInterface public String alarmSettingsStatus() {
