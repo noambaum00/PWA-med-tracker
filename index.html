@@ -7,7 +7,7 @@
   <meta name="description" content="מעקב אישי ופשוט אחר תרופות, זמני נטילה והרגשה. הנתונים נשמרים במכשיר בלבד.">
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=20">
+  <link rel="stylesheet" href="./style.css?v=21">
   <title>מרווח — מעקב תרופות אישי</title>
 </head>
 <body>
@@ -147,10 +147,55 @@
       <section class="settings-card">
         <h2>צליל והתנהגות של השעון המעורר</h2>
         <p class="subtle">ההגדרות חלות על תזכורות תרופות וחבילות; לכל שעון חבילה אפשר לבחור צליל נפרד.</p>
-        <div class="alarm-setting"><strong>צליל כללי</strong><span id="alarm-sound-label">צליל ברירת המחדל במכשיר</span><div class="settings-actions"><button class="secondary-button" id="pick-alarm-sound" type="button" data-action="pick-alarm-sound">בחירת צליל</button><button class="secondary-button" id="reset-alarm-sound" type="button" data-action="reset-alarm-sound">ברירת מחדל במכשיר</button></div></div>
-        <div class="field"><label for="alarm-behavior">התנהגות ההתראה</label><select id="alarm-behavior"><option value="sound-vibrate">צליל ורטט</option><option value="sound-only">צליל בלבד</option><option value="vibrate-only">רטט בלבד</option><option value="silent">שקט (התראה חזותית)</option></select></div>
-        <label class="pack-choice"><input id="ignore-dnd" type="checkbox"> לאפשר לשעון להתריע גם במצב ״נא לא להפריע״</label>
-        <div class="settings-row dnd-row"><span class="subtle" id="dnd-status">עקיפת ״נא לא להפריע״ כבויה</span><button class="secondary-button" id="open-dnd-settings" type="button" data-action="open-dnd-settings">הרשאת Android</button></div>
+        <div class="alarm-sound-panel">
+          <div class="alarm-sound-summary">
+            <span class="alarm-sound-icon" aria-hidden="true">♫</span>
+            <div><strong>צליל כללי</strong><span id="alarm-sound-label">צליל ברירת המחדל במכשיר</span></div>
+          </div>
+          <div class="settings-actions alarm-sound-actions">
+            <button class="primary-button compact" id="pick-alarm-sound" type="button" data-action="pick-alarm-sound">בחירת צליל</button>
+            <button class="secondary-button" id="reset-alarm-sound" type="button" data-action="reset-alarm-sound">צליל המכשיר</button>
+          </div>
+        </div>
+        <fieldset class="alarm-behavior-fieldset">
+          <legend>איך ההתראה תישמע?</legend>
+          <div class="alarm-behavior-options">
+            <label class="alarm-behavior-choice">
+              <input type="radio" name="alarm-behavior" value="sound-vibrate">
+              <span class="alarm-behavior-symbol" aria-hidden="true">♫</span>
+              <span class="alarm-behavior-copy"><strong>צליל ורטט</strong><small>שניהם יחד</small></span>
+            </label>
+            <label class="alarm-behavior-choice">
+              <input type="radio" name="alarm-behavior" value="sound-only">
+              <span class="alarm-behavior-symbol" aria-hidden="true">♪</span>
+              <span class="alarm-behavior-copy"><strong>צליל בלבד</strong><small>ללא רטט</small></span>
+            </label>
+            <label class="alarm-behavior-choice">
+              <input type="radio" name="alarm-behavior" value="vibrate-only">
+              <span class="alarm-behavior-symbol" aria-hidden="true">〰</span>
+              <span class="alarm-behavior-copy"><strong>רטט בלבד</strong><small>ללא צליל</small></span>
+            </label>
+            <label class="alarm-behavior-choice">
+              <input type="radio" name="alarm-behavior" value="silent">
+              <span class="alarm-behavior-symbol" aria-hidden="true">◌</span>
+              <span class="alarm-behavior-copy"><strong>שקט</strong><small>התראה חזותית בלבד</small></span>
+            </label>
+          </div>
+        </fieldset>
+        <div class="alarm-dnd-setting">
+          <div class="alarm-dnd-copy">
+            <strong>נא לא להפריע</strong>
+            <p>לאפשר לשעון להתריע גם כשהמצב הזה פעיל.</p>
+            <span class="form-hint" id="dnd-status">עקיפת ״נא לא להפריע״ כבויה</span>
+          </div>
+          <label class="alarm-dnd-switch">
+            <input id="ignore-dnd" type="checkbox" aria-label="לאפשר לשעון להתריע במצב נא לא להפריע">
+          </label>
+        </div>
+        <div class="alarm-permission-row">
+          <span class="form-hint">הרשאה זו מנוהלת בהגדרות Android.</span>
+          <button class="secondary-button" id="open-dnd-settings" type="button" data-action="open-dnd-settings">ניהול הרשאה</button>
+        </div>
         <p class="form-hint" id="alarm-audio-note">Android עשוי להעדיף את הגדרות ערוץ ההתראה של המכשיר.</p>
       </section>
       </div>
@@ -168,6 +213,6 @@
   <dialog id="modal" class="modal"><div id="modal-content"></div></dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="./inventory.js?v=13" defer></script>
-  <script src="./app.js?v=21" defer></script>
+  <script src="./app.js?v=22" defer></script>
 </body>
 </html>

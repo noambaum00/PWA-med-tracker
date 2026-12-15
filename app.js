@@ -600,13 +600,19 @@ function renderSettings() {
   document.querySelector('#default-source').value = state.settings.stockSource || 'home';
   document.querySelector('#snooze-minutes').value = state.settings.snoozeMinutes || 15;
   document.querySelector('#timer-hours').value = state.settings.timerHours ?? 8;
-  document.querySelector('#alarm-behavior').value = state.settings.alarmBehavior || 'sound-vibrate';
-  document.querySelector('#alarm-behavior').disabled = !nativeApp;
+  const alarmBehavior = state.settings.alarmBehavior || 'sound-vibrate';
+  document.querySelectorAll('[name="alarm-behavior"]').forEach(option => {
+    option.checked = option.value === alarmBehavior;
+    option.disabled = !nativeApp;
+    option.closest('.alarm-behavior-choice').classList.toggle('selected', option.checked);
+  });
   document.querySelector('#ignore-dnd').checked = Boolean(state.settings.ignoreDnd);
   document.querySelector('#ignore-dnd').disabled = !nativeApp;
-  document.querySelector('#alarm-sound-label').textContent = alarmSoundLabel(state.settings.alarmSound || 'system');
+  const alarmSound = state.settings.alarmSound || 'system';
+  document.querySelector('#alarm-sound-label').textContent = alarmSoundLabel(alarmSound);
   document.querySelector('#pick-alarm-sound').disabled = !nativeApp;
   document.querySelector('#reset-alarm-sound').disabled = !nativeApp;
+  document.querySelector('#reset-alarm-sound').hidden = alarmSound === 'system';
   document.querySelector('#open-dnd-settings').disabled = !nativeApp;
   document.querySelector('#alarm-audio-note').textContent = nativeApp
     ? 'Android עשוי להעדיף את הגדרות ערוץ ההתראה של המכשיר.'
@@ -1016,7 +1022,7 @@ function alarmForm(alarm = null, forPackId = '') {
     <label class="pack-choice"><input type="checkbox" name="notificationEnabled" ${alarm?.notificationEnabled !== false ? 'checked' : ''}> התראה רגילה</label>
     <label class="pack-choice"><input type="checkbox" name="alarmClock" ${alarm && alarm.alarmClock !== false ? 'checked' : ''}> שעון מעורר במסך מלא</label>
     <input id="alarm-sound-value" name="sound" type="hidden" value="${escapeHTML(sound)}">
-    <div class="field alarm-setting"><strong>צליל להתראה הזו</strong><span id="alarm-specific-sound-label">${escapeHTML(alarmSoundLabel(sound))}</span><div class="settings-actions"><button class="secondary-button" type="button" data-action="pick-alarm-sound" ${nativeApp ? '' : 'disabled'}>בחירת צליל</button><button class="secondary-button" type="button" data-action="reset-alarm-sound" ${nativeApp ? '' : 'disabled'}>צליל כללי</button></div>${nativeApp ? '' : '<span class="form-hint">בחירת צליל זמינה בגרסת Android.</span>'}</div>
+    <div class="field alarm-specific-sound"><strong>צליל להתראה הזו</strong><div class="alarm-sound-panel"><div class="alarm-sound-summary"><span class="alarm-sound-icon" aria-hidden="true">♫</span><div><strong>צליל נבחר</strong><span id="alarm-specific-sound-label">${escapeHTML(alarmSoundLabel(sound))}</span></div></div><div class="settings-actions alarm-sound-actions"><button class="primary-button compact" type="button" data-action="pick-alarm-sound" ${nativeApp ? '' : 'disabled'}>בחירת צליל</button><button class="secondary-button" type="button" data-action="reset-alarm-sound" ${nativeApp ? '' : 'disabled'}>צליל כללי</button></div></div>${nativeApp ? '' : '<span class="form-hint">בחירת צליל זמינה בגרסת Android.</span>'}</div>
     <div class="form-buttons"><button class="primary-button" type="submit">שמירה</button><button class="secondary-button" type="button" data-action="close-modal">ביטול</button></div>
   </form>`);
   document.querySelector('#alarm-form').addEventListener('submit', event => {
@@ -1586,9 +1592,11 @@ document.addEventListener('change', event => {
     if (target.id === 'appearance') state.settings.appearance = target.value;
     else state.settings.accent = target.value;
     if (save()) render();
-  } else if (target.id === 'alarm-behavior') {
+  } else if (target.name === 'alarm-behavior') {
     state.settings.alarmBehavior = target.value;
-    if (save()) showToast('התנהגות השעון נשמרה.');
+    const saved = save();
+    renderSettings();
+    if (saved) showToast('התנהגות השעון נשמרה.');
   } else if (target.id === 'ignore-dnd') {
     state.settings.ignoreDnd = target.checked;
     if (save()) { renderSettings(); showToast('העדפת ״נא לא להפריע״ נשמרה.'); }

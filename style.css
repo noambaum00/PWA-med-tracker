@@ -230,6 +230,42 @@ h2 { font-size: 19px; margin-bottom: 0; }
 .alarm-setting .settings-actions { align-items: center; }
 .alarm-setting .secondary-button:disabled,
 .dnd-row .secondary-button:disabled { opacity: .55; cursor: not-allowed; }
+.alarm-sound-panel { display: grid; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); }
+.alarm-sound-summary { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.alarm-sound-icon { display: grid; place-items: center; flex: 0 0 42px; height: 42px; border-radius: 13px; background: var(--mint); color: var(--green); font-size: 22px; }
+.alarm-sound-summary > div { display: grid; gap: 3px; min-width: 0; }
+.alarm-sound-summary strong { font-size: 13px; }
+.alarm-sound-summary > div > span { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.alarm-sound-actions { display: flex; gap: 8px; }
+.alarm-sound-actions > button { flex: 1 1 140px; min-height: 44px; padding-inline: 10px; }
+.alarm-behavior-fieldset { min-width: 0; margin: 18px 0 0; padding: 0; border: 0; }
+.alarm-behavior-fieldset legend { margin-bottom: 9px; padding: 0; font-size: 14px; font-weight: 700; }
+.alarm-behavior-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.alarm-behavior-choice { display: flex; align-items: flex-start; gap: 8px; min-height: 76px; padding: 11px; border: 1px solid var(--line); border-radius: 14px; background: var(--white); cursor: pointer; }
+.alarm-behavior-choice.selected { border-color: var(--green); background: var(--mint); box-shadow: 0 0 0 1px var(--green); }
+.alarm-behavior-choice input { flex: 0 0 18px; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--green); }
+.alarm-behavior-choice input:disabled { cursor: not-allowed; }
+.alarm-behavior-choice:has(input:disabled) { cursor: not-allowed; }
+.alarm-behavior-symbol { display: grid; place-items: center; flex: 0 0 27px; height: 27px; border-radius: 9px; background: var(--mint); color: var(--green); font-size: 17px; }
+.alarm-behavior-copy { display: grid; gap: 3px; min-width: 0; }
+.alarm-behavior-copy strong { font-size: 12px; }
+.alarm-behavior-copy small { color: var(--muted); font-size: 11px; line-height: 1.35; }
+.alarm-dnd-setting { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; padding: 13px; border: 1px solid var(--line); border-radius: 14px; background: var(--paper); }
+.alarm-dnd-copy { display: grid; gap: 4px; min-width: 0; }
+.alarm-dnd-copy strong { font-size: 13px; }
+.alarm-dnd-copy p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.alarm-dnd-switch { display: flex; flex: 0 0 auto; cursor: pointer; }
+.alarm-dnd-switch input { appearance: none; position: relative; width: 48px; height: 28px; margin: 0; border: 1px solid var(--line); border-radius: 999px; background: var(--line); cursor: pointer; transition: background .15s, border-color .15s; }
+.alarm-dnd-switch input::before { position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--white); content: ""; transition: transform .15s; }
+.alarm-dnd-switch input:checked { border-color: var(--green); background: var(--green); }
+.alarm-dnd-switch input:checked::before { transform: translateX(-20px); }
+.alarm-dnd-switch input:focus-visible { outline: 3px solid var(--green); outline-offset: 2px; }
+.alarm-dnd-switch input:disabled { opacity: .55; cursor: not-allowed; }
+.alarm-dnd-switch:has(input:disabled) { cursor: not-allowed; }
+.alarm-permission-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; }
+.alarm-permission-row .form-hint { margin: 0; }
+.alarm-permission-row button { flex-shrink: 0; }
+#alarm-audio-note { margin: 12px 0 0; padding: 10px 12px; border-radius: 12px; background: var(--mint); }
 .disclaimer { color: var(--muted); font-size: 12px; text-align: center; line-height: 1.6; margin: 22px 10px; }
 .feedback-prompt { padding: 15px; margin-bottom: 18px; border: 1px solid #e8d7b8; border-radius: 15px; background: #fff8eb; }
 .feedback-prompt strong { display: block; margin-bottom: 10px; }
