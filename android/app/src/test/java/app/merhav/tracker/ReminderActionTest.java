@@ -3,7 +3,9 @@ package app.merhav.tracker;
 import android.content.Context;
 import android.content.Intent;
 import android.app.Notification;
+import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.net.Uri;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Before;
@@ -123,6 +125,37 @@ public class ReminderActionTest {
         assertFalse(ReminderScheduler.activeToken(context, "med:a", token));
     }
 
+    @Test public void alarmSoundAndBehaviorCreatePerReminderChannels() throws Exception {
+        JSONObject data = state(0);
+        data.getJSONObject("settings").put("alarmSound", "system").put("alarmBehavior", "sound-vibrate");
+        data.getJSONArray("packs").put(new JSONObject().put("id", "p").put("name", "בוקר"));
+        data.getJSONArray("alarms").put(new JSONObject().put("id", "alarm").put("packId", "p")
+                .put("alarmClock", true).put("sound", "content://settings/system/ringtone"));
+
+        String channelId = ReminderScheduler.channelFor(context, data, "pack:alarm");
+        NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        NotificationChannel channel = manager.getNotificationChannel(channelId);
+        assertNotNull(channel);
+        assertEquals(Uri.parse("content://settings/system/ringtone"), channel.getSound());
+        assertTrue(channel.shouldVibrate());
+
+        JSONObject changed = new JSONObject(data.toString());
+        changed.getJSONArray("alarms").getJSONObject(0).put("sound", "silent");
+        assertTrue(ReminderScheduler.invalidatedNotifications(data, changed).contains("pack:alarm"));
+        String silentChannelId = ReminderScheduler.channelFor(context, changed, "pack:alarm");
+        NotificationChannel silentChannel = manager.getNotificationChannel(silentChannelId);
+        assertNotNull(silentChannel);
+        assertNull(silentChannel.getSound());
+        assertTrue(silentChannel.shouldVibrate());
+        assertFalse(channelId.equals(silentChannelId));
+
+        changed.getJSONObject("settings").put("alarmBehavior", "silent");
+        NotificationChannel fullySilent = manager.getNotificationChannel(
+                ReminderScheduler.channelFor(context, changed, "pack:alarm"));
+        assertNull(fullySilent.getSound());
+        assertFalse(fullySilent.shouldVibrate());
+    }
+
     @Test public void unsafeActionDoesNotRecordOrChangeStock() throws Exception {
         JSONObject state = state(1);
         state.getJSONArray("events").put(new JSONObject().put("id", "old").put("medId", "a").put("time", System.currentTimeMillis()));
@@ -199,6 +232,43 @@ public class ReminderActionTest {
         state.getJSONArray("events").put(new JSONObject().put("id", "event").put("medId", "deleted")
                 .put("deletedMedSafetyCategory", "קבוצה").put("time", System.currentTimeMillis()));
         assertFalse(ReminderReceiver.safe(state, ReminderReceiver.medicines(state, "med:a"), System.currentTimeMillis()));
+    }
+
+    @Test public void quickPackWidgetRequiresAnActiveMedicine() throws Exception {
+        JSONObject data = state(0);
+        JSONObject pack = new JSONObject().put("id", "p").put("medIds", new JSONArray());
+        assertFalse(Widgets.hasActivePackMedicine(data, pack));
+        pack.put("medIds", new JSONArray().put("missing"));
+        assertFalse(Widgets.hasActivePackMedicine(data, pack));
+        pack.put("medIds", new JSONArray().put("a"));
+        assertTrue(Widgets.hasActivePackMedicine(data, pack));
+        data.getJSONArray("medicines").getJSONObject(0).put("archived", true);
+        assertFalse(Widgets.hasActivePackMedicine(data, pack));
+    }
+
+    @Test public void widgetsShowOnlyLatestActiveTimerPerCategory() throws Exception {
+        JSONObject data = state(0);
+        long now = System.currentTimeMillis();
+        data.getJSONArray("medicines").getJSONObject(0).put("timerEnabled", true);
+        data.getJSONArray("medicines").put(new JSONObject().put("id", "b").put("type", "timer").put("category", "אחרת"));
+        data.getJSONArray("events")
+                .put(new JSONObject().put("id", "old").put("medId", "a").put("medName", "ישנה")
+                        .put("category", "קבוצה").put("timer", true).put("time", now - 60_000))
+                .put(new JSONObject().put("id", "new").put("medId", "a").put("medName", "חדשה")
+                        .put("category", "קבוצה").put("timer", true).put("time", now - 1_000))
+                .put(new JSONObject().put("id", "other").put("medId", "b").put("medName", "אחרת")
+                        .put("category", "אחרת").put("timer", true).put("time", now - 2_000))
+                .put(new JSONObject().put("id", "expired").put("medId", "a").put("medName", "פגה")
+                        .put("category", "עבר").put("timer", true).put("time", now - 25 * 60 * 60 * 1000L))
+                .put(new JSONObject().put("id", "not-timer").put("medId", "a").put("medName", "רגילה")
+                        .put("category", "רגיל").put("timer", false).put("time", now));
+        java.util.ArrayList<JSONObject> timers = Widgets.latestTimers(data, null, 8);
+        assertEquals(2, timers.size());
+        assertEquals("new", timers.get(0).getString("id"));
+        assertEquals("other", timers.get(1).getString("id"));
+        java.util.ArrayList<JSONObject> filtered = Widgets.latestTimers(data, java.util.Collections.singleton("אחרת"), 8);
+        assertEquals(1, filtered.size());
+        assertEquals("other", filtered.get(0).getString("id"));
     }
 
     @Test public void dueReminderSurvivesEditsButIsNotRepeatedAfterDelivery() throws Exception {
@@ -413,7 +483,7 @@ public class ReminderActionTest {
         NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         Notification notification = shadowOf(manager).getNotification("pack:alarm".hashCode());
         assertNotNull(notification);
-        assertEquals(ReminderScheduler.CHANNEL_MED, notification.getChannelId());
+        assertTrue(notification.getChannelId().startsWith("merhav_alarm_"));
         assertNull(notification.fullScreenIntent);
         alarm.put("notificationEnabled", false);
         assertFalse(ReminderScheduler.exists(state, "pack:alarm"));

@@ -214,6 +214,10 @@ h2 { font-size: 19px; margin-bottom: 0; }
 .category-settings { display: grid; gap: 10px; padding: 12px; background: var(--paper); border-radius: 12px; }
 .alarm-setting { display: grid; gap: 8px; padding: 12px; background: var(--paper); border-radius: 12px; }
 .alarm-setting .small-button { min-height: 42px; }
+.dnd-row { margin-top: 10px; }
+.alarm-setting .settings-actions { align-items: center; }
+.alarm-setting .secondary-button:disabled,
+.dnd-row .secondary-button:disabled { opacity: .55; cursor: not-allowed; }
 .disclaimer { color: var(--muted); font-size: 12px; text-align: center; line-height: 1.6; margin: 22px 10px; }
 .feedback-prompt { padding: 15px; margin-bottom: 18px; border: 1px solid #e8d7b8; border-radius: 15px; background: #fff8eb; }
 .feedback-prompt strong { display: block; margin-bottom: 10px; }

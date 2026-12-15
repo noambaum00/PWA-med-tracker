@@ -13,12 +13,14 @@ import android.os.Build;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
+import android.util.TypedValue;
 import android.widget.RemoteViews;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import java.util.Calendar;
 import java.util.Locale;
+import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
 final class ReminderScheduler {
@@ -116,6 +118,72 @@ final class ReminderScheduler {
         timer.setDescription("זמן שחלף מאז נטילת תרופה עם טיימר");
         timer.setSound(null, null);
         manager.createNotificationChannel(timer);
+    }
+
+    static String channelFor(Context context, JSONObject state, String rawKey) {
+        String key = rawKey.startsWith("snooze:") ? rawKey.substring(7) : rawKey;
+        if (key.startsWith("timer:")) return CHANNEL_TIMER;
+        if (!key.startsWith("med:") && !key.startsWith("pack:")) return CHANNEL_MED;
+
+        JSONObject settings = state.optJSONObject("settings");
+        String behavior = settings == null ? "sound-vibrate" : settings.optString("alarmBehavior", "sound-vibrate");
+        if (!"sound-only".equals(behavior) && !"vibrate-only".equals(behavior) && !"silent".equals(behavior)) {
+            behavior = "sound-vibrate";
+        }
+        String sound = settings == null ? "system" : settings.optString("alarmSound", "system");
+        JSONObject alarm = key.startsWith("pack:")
+                ? find(state.optJSONArray("alarms"), key.substring(5)) : null;
+        if (alarm != null) {
+            String override = alarm.optString("sound", "");
+            if (!override.isEmpty() && !"inherit".equals(override)) sound = override;
+        }
+        boolean hasSound = !"silent".equals(sound) && !"vibrate-only".equals(behavior) && !"silent".equals(behavior);
+        Uri soundUri = null;
+        if (hasSound) {
+            soundUri = "system".equals(sound) ? Settings.System.DEFAULT_ALARM_ALERT_URI : Uri.parse(sound);
+        }
+        boolean vibrate = "sound-vibrate".equals(behavior) || "vibrate-only".equals(behavior);
+        NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        boolean bypassDnd = settings != null && settings.optBoolean("ignoreDnd")
+                && Build.VERSION.SDK_INT >= 23 && manager.isNotificationPolicyAccessGranted();
+        boolean alarmUsage = alarm != null && alarm.optBoolean("alarmClock", true);
+        String identity = key + "\u0000" + behavior + "\u0000" + sound + "\u0000" + bypassDnd + "\u0000" + alarmUsage;
+        String channelId = "merhav_alarm_" + UUID.nameUUIDFromBytes(identity.getBytes(StandardCharsets.UTF_8));
+        if (manager.getNotificationChannel(channelId) == null) {
+            JSONObject pack = alarm == null ? null : find(state.optJSONArray("packs"), alarm.optString("packId"));
+            String channelName = alarm == null ? "תזכורת לתרופה"
+                    : "שעון · " + (pack == null ? "חבילה" : pack.optString("name"));
+            NotificationChannel channel = new NotificationChannel(channelId,
+                    channelName, NotificationManager.IMPORTANCE_HIGH);
+            channel.setDescription("צליל והתנהגות של התראת מרווח");
+            channel.setSound(soundUri, new AudioAttributes.Builder()
+                    .setUsage(alarmUsage ? AudioAttributes.USAGE_ALARM : AudioAttributes.USAGE_NOTIFICATION).build());
+            channel.enableVibration(vibrate);
+            if (vibrate) channel.setVibrationPattern(new long[]{0, 300, 150, 300});
+            if (Build.VERSION.SDK_INT >= 26) channel.setBypassDnd(bypassDnd);
+            manager.createNotificationChannel(channel);
+        }
+        return channelId;
+    }
+
+    private static int systemColor(Context context, String name, int fallback) {
+        if (Build.VERSION.SDK_INT >= 31) {
+            int resource = context.getResources().getIdentifier(name, "color", "android");
+            if (resource != 0) return context.getResources().getColor(resource);
+        }
+        return fallback;
+    }
+
+    private static int timerAccent(Context context) {
+        boolean dark = (context.getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        int fallback = 0xff24604b;
+        if (Build.VERSION.SDK_INT < 31) {
+            TypedValue themedColor = new TypedValue();
+            if (context.getTheme().resolveAttribute(android.R.attr.colorAccent, themedColor, true)) fallback = themedColor.data;
+        }
+        return systemColor(context, dark ? "system_accent1_200" : "system_accent1_700", fallback);
     }
 
     private static void schedule(Context context, JSONObject state, String key, long time, String specification,
@@ -287,6 +355,20 @@ final class ReminderScheduler {
             stockDays.remove(key);
             ((NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE)).cancel(key.hashCode());
         }
+        if (Build.VERSION.SDK_INT >= 26) {
+            java.util.Set<String> activeChannels = new java.util.HashSet<>();
+            for (int i = 0; i < keys.length(); i++) {
+                String key = keys.optString(i);
+                String channel = channelFor(context, state, key);
+                if (channel.startsWith("merhav_alarm_")) activeChannels.add(channel);
+            }
+            NotificationManager notificationManager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            for (NotificationChannel channel : notificationManager.getNotificationChannels()) {
+                if (channel.getId().startsWith("merhav_alarm_") && !activeChannels.contains(channel.getId())) {
+                    notificationManager.deleteNotificationChannel(channel.getId());
+                }
+            }
+        }
         if (!Store.prefs(context).edit().putString("scheduledKeys", keys.toString())
                 .putString("scheduledTimes", times.toString()).putString("scheduledSpecs", specs.toString())
                 .putString("stockAlertDays", stockDays.toString()).putString("timerNotificationKeys", new JSONArray(timerKeys).toString())
@@ -298,11 +380,20 @@ final class ReminderScheduler {
 
     static void notifyTimer(Context context, JSONObject event) {
         String key = "timer:" + event.optString("id");
+        boolean dark = (context.getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        int surface = systemColor(context, dark ? "system_neutral1_900" : "system_neutral1_50", dark ? 0xff202c26 : 0xffe8f2ec);
+        int accent = timerAccent(context);
         RemoteViews timer = new RemoteViews(context.getPackageName(), R.layout.notification_timer);
+        timer.setInt(R.id.timer_root, "setBackgroundColor", surface);
         timer.setTextViewText(R.id.timer_name, event.optString("medName") + " · זמן מאז הנטילה");
+        timer.setTextColor(R.id.timer_name, accent);
+        timer.setTextColor(R.id.timer_clock, accent);
         timer.setChronometer(R.id.timer_clock, SystemClock.elapsedRealtime() - (System.currentTimeMillis() - event.optLong("time")), null, true);
         Notification notification = new Notification.Builder(context, CHANNEL_TIMER)
                 .setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentTitle("זמן מאז נטילת תרופה")
+                .setColor(accent)
                 .setContentText(event.optString("medName")).setWhen(event.optLong("time"))
                 .setShowWhen(true).setUsesChronometer(true).setOngoing(true).setOnlyAlertOnce(true)
                 .setStyle(new Notification.DecoratedCustomViewStyle()).setCustomContentView(timer).setCustomBigContentView(timer)
@@ -380,10 +471,8 @@ final class ReminderScheduler {
 
     static boolean canNotify(Context context, String key, JSONObject state) {
         NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        String channelId = channelFor(context, state, key);
         if (!manager.areNotificationsEnabled()) return false;
-        String type = key.startsWith("snooze:") ? key.substring(7) : key;
-        JSONObject alarm = type.startsWith("pack:") ? find(state.optJSONArray("alarms"), type.substring(5)) : null;
-        String channelId = type.startsWith("timer:") ? CHANNEL_TIMER : alarm != null && alarm.optBoolean("alarmClock", true) ? CHANNEL_PACK : CHANNEL_MED;
         NotificationChannel channel = manager.getNotificationChannel(channelId);
         return channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
     }
@@ -417,6 +506,12 @@ final class ReminderScheduler {
 
     static java.util.Set<String> invalidatedNotifications(JSONObject before, JSONObject after) {
         java.util.Set<String> keys = new java.util.HashSet<>();
+        JSONObject oldSettings = before.optJSONObject("settings");
+        JSONObject newSettings = after.optJSONObject("settings");
+        boolean globalAlarmSettingsChanged = oldSettings == null || newSettings == null
+                || !oldSettings.optString("alarmSound", "system").equals(newSettings.optString("alarmSound", "system"))
+                || !oldSettings.optString("alarmBehavior", "sound-vibrate").equals(newSettings.optString("alarmBehavior", "sound-vibrate"))
+                || oldSettings.optBoolean("ignoreDnd") != newSettings.optBoolean("ignoreDnd");
         JSONArray oldMedicines = before.optJSONArray("medicines");
         if (oldMedicines != null) for (int i = 0; i < oldMedicines.length(); i++) {
             JSONObject old = oldMedicines.optJSONObject(i);
@@ -428,7 +523,8 @@ final class ReminderScheduler {
                     || old.optBoolean("remindInPack") != current.optBoolean("remindInPack")
                     || !old.optString("name").equals(current.optString("name"))
                     || !old.optString("dose").equals(current.optString("dose"))
-                    || ReminderReceiver.inPack(before, old.optString("id")) != ReminderReceiver.inPack(after, old.optString("id"))) {
+                    || ReminderReceiver.inPack(before, old.optString("id")) != ReminderReceiver.inPack(after, old.optString("id"))
+                    || (globalAlarmSettingsChanged && hasMedicineReminder(before, old))) {
                 keys.add("med:" + old.optString("id"));
             }
         }
@@ -459,7 +555,9 @@ final class ReminderScheduler {
                     || !old.optString("time").equals(current.optString("time"))
                     || !old.optString("days").equals(current.optString("days"))
                     || old.optBoolean("alarmClock", true) != current.optBoolean("alarmClock", true)
-                    || old.optBoolean("notificationEnabled", true) != current.optBoolean("notificationEnabled", true)) {
+                    || old.optBoolean("notificationEnabled", true) != current.optBoolean("notificationEnabled", true)
+                    || !old.optString("sound").equals(current.optString("sound"))
+                    || globalAlarmSettingsChanged) {
                 keys.add("pack:" + old.optString("id"));
             }
         }
@@ -518,7 +616,7 @@ final class ReminderScheduler {
         String name = feedback ? named.optString("medName") : named.optString("name");
         String body = safety ? "יש לבדוק את אזהרת הבטיחות לפני הרישום: " + name : name;
         boolean fullScreen = pack && item.optBoolean("alarmClock", true);
-        Notification.Builder builder = new Notification.Builder(context, fullScreen ? CHANNEL_PACK : CHANNEL_MED)
+        Notification.Builder builder = new Notification.Builder(context, feedback ? CHANNEL_MED : channelFor(context, state, key))
                 .setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentTitle(title).setContentText(body)
                 .setAutoCancel(true).setCategory(fullScreen ? Notification.CATEGORY_ALARM : Notification.CATEGORY_REMINDER)
                 .setContentIntent(open(context, key));

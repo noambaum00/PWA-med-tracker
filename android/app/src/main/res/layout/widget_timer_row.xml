@@ -1,0 +1,11 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_timer_row" android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:layout_marginTop="4dp" android:orientation="vertical" android:padding="7dp"
+    android:background="@drawable/widget_timer_background" android:layoutDirection="rtl">
+    <TextView android:id="@+id/widget_timer_category" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textColor="#B9DCCB" android:textSize="10sp" android:textStyle="bold" />
+    <TextView android:id="@+id/widget_timer_name" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:ellipsize="end" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="12sp" />
+    <Chronometer android:id="@+id/widget_timer_clock" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="right" android:textColor="#FFFFFF" android:textSize="16sp" android:textStyle="bold" />
+</LinearLayout>

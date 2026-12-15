@@ -2,7 +2,7 @@ const STORAGE_KEY = 'merhav-med-tracker-v1';
 const MOODS = ['😞', '🙁', '😐', '🙂', '😊'];
 const TYPE_LABELS = { regular: 'קבועה', timer: 'לפי הצורך (SOS)', optional: 'לפי הצורך (SOS)' };
 const FEEDBACK_WINDOW_MS = 12 * 60 * 60 * 1000;
-const DEFAULT_STATE = { medicines: [], packs: [], alarms: [], events: [], skips: [], packIntakes: [], packSchedules: [], feedback: [], categoryRules: {}, settings: { gender: 'neutral', reminders: false, snoozeMinutes: 15, timerHours: 8, stockSource: 'home', appearance: 'system', accent: 'green', progressCategories: [] }, snoozes: {}, nativeSnoozes: {} };
+const DEFAULT_STATE = { medicines: [], packs: [], alarms: [], events: [], skips: [], packIntakes: [], packSchedules: [], feedback: [], categoryRules: {}, settings: { gender: 'neutral', reminders: false, snoozeMinutes: 15, timerHours: 8, stockSource: 'home', appearance: 'system', accent: 'green', progressCategories: [], alarmSound: 'system', alarmBehavior: 'sound-vibrate', ignoreDnd: false }, snoozes: {}, nativeSnoozes: {} };
 const nativeApp = typeof window.MerhavAndroid !== 'undefined' ? window.MerhavAndroid : null;
 let nativeRevision = 0;
 
@@ -559,6 +559,17 @@ function renderSettings() {
   document.querySelector('#default-source').value = state.settings.stockSource || 'home';
   document.querySelector('#snooze-minutes').value = state.settings.snoozeMinutes || 15;
   document.querySelector('#timer-hours').value = state.settings.timerHours ?? 8;
+  document.querySelector('#alarm-behavior').value = state.settings.alarmBehavior || 'sound-vibrate';
+  document.querySelector('#alarm-behavior').disabled = !nativeApp;
+  document.querySelector('#ignore-dnd').checked = Boolean(state.settings.ignoreDnd);
+  document.querySelector('#ignore-dnd').disabled = !nativeApp;
+  document.querySelector('#alarm-sound-label').textContent = alarmSoundLabel(state.settings.alarmSound || 'system');
+  document.querySelector('#pick-alarm-sound').disabled = !nativeApp;
+  document.querySelector('#reset-alarm-sound').disabled = !nativeApp;
+  document.querySelector('#open-dnd-settings').disabled = !nativeApp;
+  document.querySelector('#alarm-audio-note').textContent = nativeApp
+    ? 'Android עשוי להעדיף את הגדרות ערוץ ההתראה של המכשיר.'
+    : 'בחירת צלילים, רטט וחריגה מ״נא לא להפריע״ זמינה בגרסת Android.';
   const archived = state.medicines.filter(med => med.archived);
   document.querySelector('#archived-medicines').innerHTML = archived.length
     ? archived.map(med => `<div class="category-rule"><strong>${escapeHTML(med.name)}</strong><div class="settings-actions"><button class="secondary-button" type="button" data-action="restore-med" data-id="${escapeHTML(med.id)}">שחזור</button><button class="small-button danger" type="button" data-action="delete-med" data-id="${escapeHTML(med.id)}">מחיקה</button></div></div>`).join('')
@@ -566,7 +577,20 @@ function renderSettings() {
   if (nativeApp) {
     const permissions = JSON.parse(nativeApp.permissionStatus());
     document.querySelector('#reminder-description').textContent = `התראות: ${permissions.notifications ? 'מאושרות' : 'לא מאושרות'} · תזמון מדויק: ${permissions.exact ? 'מאושר' : 'לא מאושר'} · מסך מלא: ${permissions.fullScreen ? 'מאושר' : 'לא מאושר'}. יש ללחוץ על הפעלת התראות כדי לאשר הרשאות חסרות.`;
+    const alarmPermissions = JSON.parse(nativeApp.alarmSettingsStatus());
+    document.querySelector('#dnd-status').textContent = state.settings.ignoreDnd
+      ? `עקיפת ״נא לא להפריע״ ${alarmPermissions.dnd ? 'מאושרת' : 'ממתינה להרשאת Android'}`
+      : 'עקיפת ״נא לא להפריע״ כבויה';
+  } else {
+    document.querySelector('#dnd-status').textContent = 'הגדרה זו נתמכת רק בגרסת Android.';
   }
+}
+
+function alarmSoundLabel(sound) {
+  if (!sound || sound === 'inherit') return 'לפי הגדרות הצליל הכלליות';
+  if (sound === 'system') return 'צליל ברירת המחדל במכשיר';
+  if (sound === 'silent') return 'ללא צליל';
+  return 'צליל מותאם נבחר';
 }
 
 function renderGroupSettings() {
@@ -901,12 +925,15 @@ const DAY_NAMES = ['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳'];
 function alarmForm(alarm = null, forPackId = '') {
   if (!state.packs.length) return showToast('יש ליצור חבילה לפני הוספת שעון.');
   const days = alarm?.days || [0, 1, 2, 3, 4, 5, 6];
+  const sound = alarm?.sound || 'inherit';
   showModal(alarm ? 'עריכת שעון' : 'שעון לחבילה', `<form id="alarm-form" class="form-grid">
     <div class="field"><label for="alarm-pack">חבילה</label><select id="alarm-pack" name="packId">${state.packs.map(pack => `<option value="${escapeHTML(pack.id)}" ${(alarm?.packId || forPackId) === pack.id ? 'selected' : ''}>${escapeHTML(pack.name)}</option>`).join('')}</select></div>
     <div class="field"><label for="alarm-time">שעה</label><input id="alarm-time" name="time" type="time" required value="${escapeHTML(alarm?.time || '08:00')}"></div>
     <div class="field"><label>ימים</label><div class="alarm-days">${DAY_NAMES.map((day, index) => `<label><input type="checkbox" name="days" value="${index}" ${days.includes(index) ? 'checked' : ''}> ${day}</label>`).join('')}</div></div>
     <label class="pack-choice"><input type="checkbox" name="notificationEnabled" ${alarm?.notificationEnabled !== false ? 'checked' : ''}> התראה רגילה</label>
     <label class="pack-choice"><input type="checkbox" name="alarmClock" ${alarm && alarm.alarmClock !== false ? 'checked' : ''}> שעון מעורר במסך מלא</label>
+    <input id="alarm-sound-value" name="sound" type="hidden" value="${escapeHTML(sound)}">
+    <div class="field alarm-setting"><strong>צליל להתראה הזו</strong><span id="alarm-specific-sound-label">${escapeHTML(alarmSoundLabel(sound))}</span><div class="settings-actions"><button class="secondary-button" type="button" data-action="pick-alarm-sound" ${nativeApp ? '' : 'disabled'}>בחירת צליל</button><button class="secondary-button" type="button" data-action="reset-alarm-sound" ${nativeApp ? '' : 'disabled'}>צליל כללי</button></div>${nativeApp ? '' : '<span class="form-hint">בחירת צליל זמינה בגרסת Android.</span>'}</div>
     <div class="form-buttons"><button class="primary-button" type="submit">שמירה</button><button class="secondary-button" type="button" data-action="close-modal">ביטול</button></div>
   </form>`);
   document.querySelector('#alarm-form').addEventListener('submit', event => {
@@ -914,7 +941,7 @@ function alarmForm(alarm = null, forPackId = '') {
     const form = new FormData(event.currentTarget);
     const selected = form.getAll('days').map(Number);
     if (!selected.length) return showToast('יש לבחור לפחות יום אחד.');
-    const result = { id: alarm?.id || crypto.randomUUID(), packId: form.get('packId'), time: form.get('time'), days: selected, enabled: alarm?.enabled ?? true, notificationEnabled: form.has('notificationEnabled'), alarmClock: form.has('alarmClock') };
+    const result = { id: alarm?.id || crypto.randomUUID(), packId: form.get('packId'), time: form.get('time'), days: selected, enabled: alarm?.enabled ?? true, notificationEnabled: form.has('notificationEnabled'), alarmClock: form.has('alarmClock'), sound: form.get('sound') === 'inherit' ? '' : form.get('sound') };
     if (alarm) state.alarms = state.alarms.map(item => item.id === alarm.id ? result : item);
     else state.alarms.push(result);
     if (save()) { closeModal(); render(); packForm(state.packs.find(item => item.id === result.packId)); showToast('השעון נשמר.'); }
@@ -1368,6 +1395,25 @@ document.addEventListener('click', event => {
     state.settings.timerHours = Number(input.value);
     if (save()) { renderSettings(); showToast('משך התראת הטיימר נשמר.'); }
   }
+  else if (action === 'pick-alarm-sound') {
+    if (!nativeApp) return showToast('בחירת צליל זמינה בגרסת Android.');
+    const form = document.querySelector('#alarm-form');
+    const value = form ? document.querySelector('#alarm-sound-value').value : state.settings.alarmSound || 'system';
+    nativeApp.pickAlarmSound(form ? 'alarm' : 'global', value);
+  }
+  else if (action === 'reset-alarm-sound') {
+    const field = document.querySelector('#alarm-sound-value');
+    if (field) {
+      field.value = 'inherit';
+      document.querySelector('#alarm-specific-sound-label').textContent = alarmSoundLabel(field.value);
+    } else {
+      state.settings.alarmSound = 'system';
+      if (save()) { renderSettings(); showToast('צליל ברירת המחדל נשמר.'); }
+    }
+  }
+  else if (action === 'open-dnd-settings') {
+    if (nativeApp) nativeApp.openDndSettings();
+  }
   else if (action === 'take-med') {
     const med = state.medicines.find(item => item.id === id);
     if (med) recordIntakes([med]);
@@ -1457,8 +1503,28 @@ document.addEventListener('change', event => {
     if (target.id === 'appearance') state.settings.appearance = target.value;
     else state.settings.accent = target.value;
     if (save()) render();
+  } else if (target.id === 'alarm-behavior') {
+    state.settings.alarmBehavior = target.value;
+    if (save()) showToast('התנהגות השעון נשמרה.');
+  } else if (target.id === 'ignore-dnd') {
+    state.settings.ignoreDnd = target.checked;
+    if (save()) { renderSettings(); showToast('העדפת ״נא לא להפריע״ נשמרה.'); }
   }
 });
+
+window.merhavAlarmSoundPicked = (target, uri, cancelled) => {
+  if (cancelled) return;
+  if (target === 'global') {
+    state.settings.alarmSound = uri || 'silent';
+    if (save()) { renderSettings(); showToast('צליל השעון נשמר.'); }
+    return;
+  }
+  const field = document.querySelector('#alarm-sound-value');
+  if (!field) return;
+  field.value = uri || 'silent';
+  document.querySelector('#alarm-specific-sound-label').textContent = alarmSoundLabel(field.value);
+};
+window.merhavNativeSettingsResumed = () => renderSettings();
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyAppearance);
 
 document.querySelector('#import-file').addEventListener('change', event => {

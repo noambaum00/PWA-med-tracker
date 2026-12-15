@@ -7,7 +7,7 @@
   <meta name="description" content="מעקב אישי ופשוט אחר תרופות, זמני נטילה והרגשה. הנתונים נשמרים במכשיר בלבד.">
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=17">
+  <link rel="stylesheet" href="./style.css?v=18">
   <title>מרווח — מעקב תרופות אישי</title>
 </head>
 <body>
@@ -143,6 +143,15 @@
         <div class="field snooze-setting"><label for="snooze-minutes">משך דחייה (דקות)</label><input id="snooze-minutes" type="number" min="1" max="1440" step="1" value="15"><button class="secondary-button" type="button" data-action="save-snooze">שמירה</button></div>
         <div class="field snooze-setting"><label for="timer-hours">משך התראת טיימר ברירת מחדל (שעות)</label><input id="timer-hours" type="number" min="0.5" max="168" step="0.5" value="8"><button class="secondary-button" type="button" data-action="save-timer-hours">שמירה</button><span class="form-hint">ההתראה תוסר אוטומטית בסוף הזמן או בלחיצה על ביטול. ניתן להגדיר זמן אחר לכל תרופה.</span></div>
       </section>
+      <section class="settings-card">
+        <h2>צליל והתנהגות של השעון המעורר</h2>
+        <p class="subtle">ההגדרות חלות על תזכורות תרופות וחבילות; לכל שעון חבילה אפשר לבחור צליל נפרד.</p>
+        <div class="alarm-setting"><strong>צליל כללי</strong><span id="alarm-sound-label">צליל ברירת המחדל במכשיר</span><div class="settings-actions"><button class="secondary-button" id="pick-alarm-sound" type="button" data-action="pick-alarm-sound">בחירת צליל</button><button class="secondary-button" id="reset-alarm-sound" type="button" data-action="reset-alarm-sound">ברירת מחדל במכשיר</button></div></div>
+        <div class="field"><label for="alarm-behavior">התנהגות ההתראה</label><select id="alarm-behavior"><option value="sound-vibrate">צליל ורטט</option><option value="sound-only">צליל בלבד</option><option value="vibrate-only">רטט בלבד</option><option value="silent">שקט (התראה חזותית)</option></select></div>
+        <label class="pack-choice"><input id="ignore-dnd" type="checkbox"> לאפשר לשעון להתריע גם במצב ״נא לא להפריע״</label>
+        <div class="settings-row dnd-row"><span class="subtle" id="dnd-status">עקיפת ״נא לא להפריע״ כבויה</span><button class="secondary-button" id="open-dnd-settings" type="button" data-action="open-dnd-settings">הרשאת Android</button></div>
+        <p class="form-hint" id="alarm-audio-note">Android עשוי להעדיף את הגדרות ערוץ ההתראה של המכשיר.</p>
+      </section>
       </div>
       <p class="disclaimer">הכלי נועד לתיעוד בלבד ואינו מחליף ייעוץ רפואי. יש לפעול לפי הוראות הרופא/ה והעלון לצרכן.</p>
     </section>
@@ -158,6 +167,6 @@
   <dialog id="modal" class="modal"><div id="modal-content"></div></dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="./inventory.js?v=13" defer></script>
-  <script src="./app.js?v=18" defer></script>
+  <script src="./app.js?v=19" defer></script>
 </body>
 </html>

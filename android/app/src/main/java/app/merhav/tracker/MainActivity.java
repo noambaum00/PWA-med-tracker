@@ -11,6 +11,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.media.RingtoneManager;
 import android.util.Log;
 import android.webkit.JavascriptInterface;
 import android.webkit.JsResult;
@@ -34,12 +35,14 @@ public final class MainActivity extends Activity {
     private static final int PICK_FILE = 101;
     private static final int SAVE_FILE = 102;
     private static final int REQUEST_NOTIFICATIONS = 103;
+    private static final int PICK_ALARM_SOUND = 104;
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
     private String exportText;
     private String pendingKey;
     private boolean ready;
     private boolean awaitingExactPermission;
+    private String soundPickerTarget;
 
     @Override public void onCreate(Bundle bundle) {
         super.onCreate(bundle);
@@ -158,6 +161,7 @@ public final class MainActivity extends Activity {
             if (ReminderScheduler.canSchedule(this)) requestAlarmPermissions();
             else Toast.makeText(this, "שעונים מדויקים לא אושרו; התזכורות לא יתוזמנו", Toast.LENGTH_LONG).show();
         }
+        if (web != null && ready) web.evaluateJavascript("window.merhavNativeSettingsResumed && window.merhavNativeSettingsResumed()", null);
     }
 
     private void requestAlarmPermissions() {
@@ -218,7 +222,18 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == PICK_FILE && fileCallback != null) {
+        if (requestCode == PICK_ALARM_SOUND) {
+            String target = soundPickerTarget;
+            soundPickerTarget = null;
+            if (web != null && ready && target != null) {
+                boolean cancelled = resultCode != RESULT_OK;
+                Uri picked = !cancelled && data != null
+                        ? data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI) : null;
+                web.evaluateJavascript("window.merhavAlarmSoundPicked && window.merhavAlarmSoundPicked("
+                        + JSONObject.quote(target) + "," + JSONObject.quote(picked == null ? "" : picked.toString())
+                        + "," + cancelled + ")", null);
+            }
+        } else if (requestCode == PICK_FILE && fileCallback != null) {
             fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data));
             fileCallback = null;
         } else if (requestCode == SAVE_FILE) {
@@ -298,6 +313,53 @@ public final class MainActivity extends Activity {
                 return new JSONObject().put("notifications", notifications).put("exact", ReminderScheduler.canSchedule(MainActivity.this))
                         .put("fullScreen", fullScreen).toString();
             } catch (JSONException error) { throw new IllegalStateException(error); }
+        }
+
+        @JavascriptInterface public String alarmSettingsStatus() {
+            NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            boolean dnd = Build.VERSION.SDK_INT >= 23 && manager.isNotificationPolicyAccessGranted();
+            try { return new JSONObject().put("dnd", dnd).toString(); }
+            catch (JSONException error) { throw new IllegalStateException(error); }
+        }
+
+        @JavascriptInterface public void pickAlarmSound(String target, String existing) {
+            if (!"global".equals(target) && !"alarm".equals(target)) return;
+            runOnUiThread(() -> {
+                try {
+                    Uri current = null;
+                    if (existing != null && !existing.isEmpty() && !"silent".equals(existing) && !"inherit".equals(existing)) {
+                        current = "system".equals(existing) ? Settings.System.DEFAULT_ALARM_ALERT_URI : Uri.parse(existing);
+                    }
+                    Intent picker = new Intent(RingtoneManager.ACTION_RINGTONE_PICKER)
+                            .putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
+                            .putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "בחירת צליל לשעון")
+                            .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                            .putExtra(RingtoneManager.EXTRA_RINGTONE_DEFAULT_URI, Settings.System.DEFAULT_ALARM_ALERT_URI)
+                            .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
+                            .putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, current);
+                    soundPickerTarget = target;
+                    startActivityForResult(picker, PICK_ALARM_SOUND);
+                } catch (RuntimeException error) {
+                    soundPickerTarget = null;
+                    Log.e("MerhavAlarm", "Cannot open alarm sound picker", error);
+                    Toast.makeText(MainActivity.this, "לא ניתן לפתוח את בחירת הצליל", Toast.LENGTH_LONG).show();
+                }
+            });
+        }
+
+        @JavascriptInterface public void openDndSettings() {
+            runOnUiThread(() -> {
+                if (Build.VERSION.SDK_INT < 23) {
+                    Toast.makeText(MainActivity.this, "עקיפת ״נא לא להפריע״ אינה נתמכת במכשיר זה", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                try {
+                    startActivity(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS));
+                } catch (RuntimeException error) {
+                    Log.e("MerhavPermission", "Cannot open Do Not Disturb access settings", error);
+                    Toast.makeText(MainActivity.this, "לא ניתן לפתוח את הרשאת ״נא לא להפריע״", Toast.LENGTH_LONG).show();
+                }
+            });
         }
 
         @JavascriptInterface public void exportBackup(String text, String name) {

@@ -6,4 +6,9 @@
         android:textColor="#FFFFFF" android:textSize="16sp" android:textStyle="bold" android:gravity="right" />
     <LinearLayout android:id="@+id/widget_rows" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:orientation="vertical" />
+    <TextView android:id="@+id/widget_timers_title" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="8dp" android:visibility="gone" android:text="טיימרים אחרונים לפי קטגוריה"
+        android:textColor="#B9DCCB" android:textSize="12sp" android:textStyle="bold" android:gravity="right" />
+    <LinearLayout android:id="@+id/widget_timers" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" />
 </LinearLayout>
