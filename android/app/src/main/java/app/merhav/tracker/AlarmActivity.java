@@ -66,10 +66,11 @@ public final class AlarmActivity extends Activity {
             int ink = dark ? 0xffe9f2ec : 0xff20332c;
             int muted = dark ? 0xffa7b9af : 0xff687a71;
             if (Build.VERSION.SDK_INT >= 35) {
+                android.view.View decor = getWindow().getDecorView();
                 getWindow().setDecorFitsSystemWindows(false);
                 getWindow().setStatusBarColor(Color.TRANSPARENT);
                 getWindow().setNavigationBarColor(Color.TRANSPARENT);
-                WindowInsetsController controller = getWindow().getInsetsController();
+                WindowInsetsController controller = decor.getWindowInsetsController();
                 if (controller != null) {
                     int lightBars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                             | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
