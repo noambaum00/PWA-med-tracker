@@ -247,6 +247,11 @@ public class ReminderActionTest {
         assertFalse(Widgets.hasActivePackMedicine(data, pack));
     }
 
+    @Test public void quickPackWidgetDisplaysThePackageName() throws Exception {
+        assertEquals("בוקר וערב\nלקחת", Widgets.quickActionLabel("בוקר וערב", true, true, false));
+        assertEquals("נלקחה\nבוקר וערב", Widgets.quickActionLabel("בוקר וערב", true, true, true));
+    }
+
     @Test public void widgetsShowOnlyLatestActiveTimerPerCategory() throws Exception {
         JSONObject data = state(0);
         long now = System.currentTimeMillis();
@@ -302,6 +307,50 @@ public class ReminderActionTest {
         assertEquals(2, events.length());
         assertEquals(events.getJSONObject(0).getString("groupId"), events.getJSONObject(1).getString("groupId"));
         assertEquals("pack", events.getJSONObject(0).getString("packId"));
+    }
+
+    @Test public void eachPackAlarmCanBeTakenIndependentlyAndOnlyItsReminderIsInvalidated() throws Exception {
+        JSONObject data = state(0);
+        data.getJSONArray("packs").put(new JSONObject().put("id", "pack").put("name", "בוקר וערב")
+                .put("medIds", new JSONArray().put("a")));
+        int day = java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_WEEK) - 1;
+        data.getJSONArray("alarms")
+                .put(new JSONObject().put("id", "morning").put("packId", "pack").put("enabled", true)
+                        .put("notificationEnabled", true).put("alarmClock", false).put("time", "08:00").put("days", new JSONArray().put(day)))
+                .put(new JSONObject().put("id", "evening").put("packId", "pack").put("enabled", true)
+                        .put("notificationEnabled", true).put("alarmClock", false).put("time", "20:00").put("days", new JSONArray().put(day)));
+        assertTrue(Store.write(context, data));
+
+        ReminderScheduler.notify(context, data, "pack:morning", false);
+        String firstToken = new JSONObject(Store.prefs(context).getString("notificationTokens", "{}")).getString("pack:morning");
+        receiver.onReceive(context, new Intent(context, ReminderReceiver.class).setAction(ReminderScheduler.ACTION_TAKE)
+                .putExtra("key", "pack:morning").putExtra("token", firstToken));
+
+        JSONObject afterMorning = Store.state(context);
+        assertFalse(ReminderScheduler.exists(afterMorning, "pack:morning"));
+        assertTrue(ReminderScheduler.exists(afterMorning, "pack:evening"));
+        assertFalse(ReminderReceiver.packSlotsTakenToday(afterMorning, "pack", System.currentTimeMillis()));
+        java.util.Set<String> invalidated = ReminderScheduler.invalidatedNotifications(data, afterMorning);
+        assertTrue(invalidated.contains("pack:morning"));
+        assertFalse(invalidated.contains("pack:evening"));
+
+        ReminderScheduler.notify(context, afterMorning, "pack:evening", false);
+        String secondToken = new JSONObject(Store.prefs(context).getString("notificationTokens", "{}")).getString("pack:evening");
+        receiver.onReceive(context, new Intent(context, ReminderReceiver.class).setAction(ReminderScheduler.ACTION_TAKE)
+                .putExtra("key", "pack:evening").putExtra("token", secondToken));
+
+        JSONObject completed = Store.state(context);
+        assertEquals(2, completed.getJSONArray("events").length());
+        assertEquals("morning", completed.getJSONArray("events").getJSONObject(0).getString("alarmId"));
+        assertEquals("evening", completed.getJSONArray("events").getJSONObject(1).getString("alarmId"));
+        assertTrue(ReminderReceiver.packSlotsTakenToday(completed, "pack", System.currentTimeMillis()));
+    }
+
+    @Test public void legacyPackIntakeSatisfiesEveryNewTimeSlot() throws Exception {
+        JSONObject data = state(0);
+        data.put("packIntakes", new JSONArray().put(new JSONObject().put("packId", "pack").put("time", System.currentTimeMillis())));
+        assertTrue(ReminderReceiver.packSlotTakenToday(data, "pack", "morning", System.currentTimeMillis()));
+        assertTrue(ReminderReceiver.packSlotTakenToday(data, "pack", "evening", System.currentTimeMillis()));
     }
 
     @Test public void packageNotificationUsesOverrideForStockAndRecordedQuantity() throws Exception {
@@ -414,7 +463,7 @@ public class ReminderActionTest {
         assertFalse(days.has("stock:bag:a"));
     }
 
-    @Test public void packCannotBeTakenAgainThroughAnotherAlarm() throws Exception {
+    @Test public void eachPackAlarmCanRecordItsOwnIntake() throws Exception {
         JSONObject state = state(0);
         state.getJSONArray("packs").put(new JSONObject().put("id", "pack").put("name", "בוקר").put("medIds", new JSONArray().put("a")));
         state.getJSONArray("alarms").put(new JSONObject().put("id", "first").put("packId", "pack").put("enabled", true));
@@ -425,11 +474,14 @@ public class ReminderActionTest {
         JSONObject tokens = new JSONObject(Store.prefs(context).getString("notificationTokens", "{}"));
         receiver.onReceive(context, new Intent(context, ReminderReceiver.class).setAction(ReminderScheduler.ACTION_TAKE)
                 .putExtra("key", "pack:first").putExtra("token", tokens.getString("pack:first")));
+        JSONObject afterFirst = Store.state(context);
+        assertEquals(1, afterFirst.getJSONArray("events").length());
+        assertTrue(ReminderScheduler.exists(afterFirst, "pack:second"));
         receiver.onReceive(context, new Intent(context, ReminderReceiver.class).setAction(ReminderScheduler.ACTION_TAKE)
                 .putExtra("key", "pack:second").putExtra("token", tokens.getString("pack:second")));
         JSONObject saved = Store.state(context);
-        assertEquals(1, saved.getJSONArray("events").length());
-        assertEquals(1, saved.getJSONArray("packIntakes").length());
+        assertEquals(2, saved.getJSONArray("events").length());
+        assertEquals(2, saved.getJSONArray("packIntakes").length());
         assertFalse(ReminderScheduler.exists(saved, "pack:second"));
         saved.getJSONArray("events").remove(0);
         assertFalse(ReminderScheduler.exists(saved, "pack:second"));

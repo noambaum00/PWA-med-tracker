@@ -252,7 +252,8 @@ final class ReminderScheduler {
             if (alarm != null && alarm.optBoolean("enabled") && alarmAlerts(alarm) && !ReminderReceiver.medicines(state, "pack:" + alarm.optString("id")).isEmpty()) {
                 String time = alarm.optString("time");
                 JSONArray days = alarm.optJSONArray("days");
-                boolean taken = ReminderReceiver.packTakenToday(state, alarm.optString("packId"), System.currentTimeMillis());
+                boolean taken = ReminderReceiver.packSlotTakenToday(state, alarm.optString("packId"),
+                        alarm.optString("id"), System.currentTimeMillis());
                 String date = taken ? new java.text.SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new java.util.Date()) : "";
                 schedule(context, state, "pack:" + alarm.optString("id"), nextTime(time, days, taken), "weekly:" + time + ":" + days + ":" + date,
                         keys, oldTimes, oldSpecs, times, specs);
@@ -464,7 +465,8 @@ final class ReminderScheduler {
             JSONObject alarm = find(state.optJSONArray("alarms"), key.substring(5));
             return alarm != null && alarm.optBoolean("enabled") && alarmAlerts(alarm)
                     && !ReminderReceiver.medicines(state, key).isEmpty()
-                    && !ReminderReceiver.packTakenToday(state, alarm.optString("packId"), System.currentTimeMillis());
+                    && !ReminderReceiver.packSlotTakenToday(state, alarm.optString("packId"),
+                    alarm.optString("id"), System.currentTimeMillis());
         }
         return false;
     }
@@ -589,10 +591,15 @@ final class ReminderScheduler {
             if (event == null || previous.contains(event.optString("id"))) continue;
             keys.add("med:" + event.optString("medId"));
             String packId = event.optString("packId");
-            JSONArray alarms = after.optJSONArray("alarms");
-            if (!packId.isEmpty() && alarms != null) for (int j = 0; j < alarms.length(); j++) {
-                JSONObject alarm = alarms.optJSONObject(j);
-                if (alarm != null && packId.equals(alarm.optString("packId"))) keys.add("pack:" + alarm.optString("id"));
+            String alarmId = event.isNull("alarmId") ? "" : event.optString("alarmId");
+            if (!alarmId.isEmpty()) {
+                keys.add("pack:" + alarmId);
+            } else {
+                JSONArray alarms = after.optJSONArray("alarms");
+                if (!packId.isEmpty() && alarms != null) for (int j = 0; j < alarms.length(); j++) {
+                    JSONObject alarm = alarms.optJSONObject(j);
+                    if (alarm != null && packId.equals(alarm.optString("packId"))) keys.add("pack:" + alarm.optString("id"));
+                }
             }
         }
         return keys;

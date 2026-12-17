@@ -55,6 +55,10 @@ public final class ReminderReceiver extends BroadcastReceiver {
     }
 
     static boolean packTakenToday(JSONObject state, String packId, long now) {
+        return packSlotTakenToday(state, packId, "", now);
+    }
+
+    static boolean packSlotTakenToday(JSONObject state, String packId, String alarmId, long now) {
         Calendar start = Calendar.getInstance();
         start.setTimeInMillis(now);
         start.set(Calendar.HOUR_OF_DAY, 0);
@@ -69,10 +73,33 @@ public final class ReminderReceiver extends BroadcastReceiver {
             if (items == null) continue;
             for (int i = 0; i < items.length(); i++) {
                 JSONObject item = items.optJSONObject(i);
-                if (item != null && packId.equals(item.optString("packId")) && item.optLong("time") >= from && item.optLong("time") < until) return true;
+                if (item == null || !packId.equals(item.optString("packId"))
+                        || item.optLong("time") < from || item.optLong("time") >= until) continue;
+                String recordedAlarm = item.isNull("alarmId") ? "" : item.optString("alarmId");
+                if (alarmId.isEmpty() ? recordedAlarm.isEmpty() : recordedAlarm.isEmpty() || alarmId.equals(recordedAlarm)) return true;
             }
         }
         return false;
+    }
+
+    static boolean packSlotsTakenToday(JSONObject state, String packId, long now) {
+        Calendar today = Calendar.getInstance();
+        today.setTimeInMillis(now);
+        int day = today.get(Calendar.DAY_OF_WEEK) - 1;
+        JSONArray alarms = state.optJSONArray("alarms");
+        boolean scheduledToday = false;
+        if (alarms != null) for (int i = 0; i < alarms.length(); i++) {
+            JSONObject alarm = alarms.optJSONObject(i);
+            if (alarm == null || !packId.equals(alarm.optString("packId")) || !alarm.optBoolean("enabled")
+                    || !ReminderScheduler.alarmAlerts(alarm)) continue;
+            JSONArray days = alarm.optJSONArray("days");
+            boolean scheduled = false;
+            if (days != null) for (int j = 0; j < days.length(); j++) if (days.optInt(j, -1) == day) scheduled = true;
+            if (!scheduled) continue;
+            scheduledToday = true;
+            if (!packSlotTakenToday(state, packId, alarm.optString("id"), now)) return false;
+        }
+        return scheduledToday || packTakenToday(state, packId, now);
     }
 
     static boolean safe(JSONObject state, ArrayList<JSONObject> selected, long now) {
@@ -167,6 +194,9 @@ public final class ReminderReceiver extends BroadcastReceiver {
     static boolean packContainsTakenMedicine(JSONObject state, String key, long now) {
         if (!key.startsWith("pack:")) return false;
         ArrayList<JSONObject> medicines = medicines(state, key);
+        String alarmId = key.substring(5);
+        JSONObject alarm = ReminderScheduler.find(state.optJSONArray("alarms"), alarmId);
+        String packId = alarm == null ? "" : alarm.optString("packId");
         Calendar start = Calendar.getInstance();
         start.setTimeInMillis(now);
         start.set(Calendar.HOUR_OF_DAY, 0);
@@ -177,7 +207,12 @@ public final class ReminderReceiver extends BroadcastReceiver {
         if (events != null) for (int i = 0; i < events.length(); i++) {
             JSONObject event = events.optJSONObject(i);
             if (event == null || event.optLong("time") < start.getTimeInMillis() || event.optLong("time") > now) continue;
-            for (JSONObject med : medicines) if (med.optString("id").equals(event.optString("medId"))) return true;
+            for (JSONObject med : medicines) {
+                if (!med.optString("id").equals(event.optString("medId"))) continue;
+                String recordedAlarm = event.isNull("alarmId") ? "" : event.optString("alarmId");
+                if (!recordedAlarm.isEmpty() && packId.equals(event.optString("packId")) && !alarmId.equals(recordedAlarm)) continue;
+                return true;
+            }
         }
         return false;
     }
@@ -195,18 +230,15 @@ public final class ReminderReceiver extends BroadcastReceiver {
         JSONObject settings = state.optJSONObject("settings");
         String source = settings != null && "bag".equals(settings.optString("stockSource")) ? "bag" : "home";
         JSONObject pack = packForKey(state, key);
+        String alarmId = key.startsWith("pack:") ? key.substring(5) : "";
+        JSONObject alarm = alarmId.isEmpty() ? null : ReminderScheduler.find(state.optJSONArray("alarms"), alarmId);
         if (pack != null) {
             packName = pack.optString("name");
             packId = pack.optString("id");
-            if (packTakenToday(state, packId, now)) return false;
+            if (packSlotTakenToday(state, packId, alarmId, now)) return false;
         }
         JSONObject snoozes = state.optJSONObject("nativeSnoozes");
         if (snoozes != null) snoozes.remove(key);
-        JSONArray alarms = state.optJSONArray("alarms");
-        if (snoozes != null && !packId.isEmpty() && alarms != null) for (int i = 0; i < alarms.length(); i++) {
-            JSONObject alarm = alarms.optJSONObject(i);
-            if (alarm != null && packId.equals(alarm.optString("packId"))) snoozes.remove("pack:" + alarm.optString("id"));
-        }
         for (JSONObject med : meds) {
             double requested = quantity(med, pack);
             JSONObject adjustment = Inventory.debit(med, source, requested);
@@ -217,6 +249,8 @@ public final class ReminderReceiver extends BroadcastReceiver {
                     .put("unit", med.optString("unit", "unit"))
                     .put("medType", med.optString("type")).put("category", category(med))
                     .put("time", now).put("stockChange", adjustment == null ? JSONObject.NULL : adjustment).put("packName", packName).put("packId", packId)
+                    .put("alarmId", alarmId.isEmpty() ? JSONObject.NULL : alarmId)
+                    .put("alarmTime", alarm == null ? "" : alarm.optString("time"))
                     .put("feedbackDue", med.optBoolean("feedbackEnabled", false) ? now + 45 * 60000L : JSONObject.NULL)
                     .put("override", false).put("timer", med.optBoolean("timerEnabled") || "timer".equals(med.optString("type")))
                     .put("timerHours", med.isNull("timerHours") ? JSONObject.NULL : med.opt("timerHours"));
@@ -227,7 +261,8 @@ public final class ReminderReceiver extends BroadcastReceiver {
             if (intakes == null) { intakes = new JSONArray(); state.put("packIntakes", intakes); }
             JSONArray ids = new JSONArray();
             for (JSONObject med : meds) ids.put(med.optString("id"));
-            intakes.put(new JSONObject().put("packId", packId).put("packName", packName).put("groupId", group).put("time", now).put("medIds", ids));
+            intakes.put(new JSONObject().put("packId", packId).put("packName", packName).put("groupId", group)
+                    .put("time", now).put("medIds", ids).put("alarmId", alarmId).put("alarmTime", alarm == null ? "" : alarm.optString("time")));
         }
         java.util.Set<String> invalidated = ReminderScheduler.invalidatedNotifications(previous, state);
         invalidated.add(key);

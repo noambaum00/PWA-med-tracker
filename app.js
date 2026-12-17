@@ -126,27 +126,85 @@ function migratePackIntakes(data) {
   for (const event of data.events) {
     if (!event.packId || !event.groupId || data.packIntakes.some(item => item.groupId === event.groupId)) continue;
     const members = data.events.filter(item => item.groupId === event.groupId);
-    data.packIntakes.push({ packId: event.packId, packName: event.packName || '', groupId: event.groupId, time: event.time, medIds: members.map(item => item.medId) });
+    data.packIntakes.push({
+      packId: event.packId, packName: event.packName || '', groupId: event.groupId,
+      time: event.time, medIds: members.map(item => item.medId),
+      ...(event.alarmId ? { alarmId: event.alarmId, alarmTime: event.alarmTime || '' } : {})
+    });
   }
 }
 
 function syncPackSchedules() {
   const date = localDate();
-  for (const pack of state.packs) {
-    const days = [...new Set(state.alarms.filter(alarm => pack.medIds.length && alarm.packId === pack.id && alarm.enabled)
-      .flatMap(alarm => Array.isArray(alarm.days) ? alarm.days : []))].sort();
-    const previous = state.packSchedules.filter(item => item.packId === pack.id).sort((a, b) => b.from.localeCompare(a.from))[0];
-    if (previous && previous.packName === pack.name && JSON.stringify(previous.days) === JSON.stringify(days)) continue;
+  const knownSlots = new Set(state.packSchedules.filter(item => item.alarmId).map(item => item.alarmId));
+  for (const alarm of state.alarms) if (alarm.id) knownSlots.add(alarm.id);
+  for (const alarmId of knownSlots) {
+    const alarm = state.alarms.find(item => item.id === alarmId);
+    const pack = alarm && state.packs.find(item => item.id === alarm.packId);
+    const previous = state.packSchedules.filter(item => item.alarmId === alarmId)
+      .sort((a, b) => b.from.localeCompare(a.from))[0];
+    const days = alarm && pack?.medIds?.length && alarm.enabled
+      && (alarm.notificationEnabled !== false || alarm.alarmClock !== false)
+      ? [...new Set((Array.isArray(alarm.days) ? alarm.days : []).filter(day => Number.isInteger(day) && day >= 0 && day <= 6))].sort()
+      : [];
+    const next = {
+      packId: alarm?.packId || previous?.packId || '',
+      alarmId,
+      packName: pack?.name || previous?.packName || '',
+      time: alarm?.time || previous?.time || '',
+      from: date,
+      days
+    };
+    if (previous && previous.packId === next.packId && previous.packName === next.packName
+        && previous.time === next.time && JSON.stringify(previous.days) === JSON.stringify(days)) continue;
     if (previous?.from === date) state.packSchedules = state.packSchedules.filter(item => item !== previous);
-    state.packSchedules.push({ packId: pack.id, packName: pack.name, from: date, days });
+    state.packSchedules.push(next);
+  }
+  const legacySchedules = new Map();
+  for (const schedule of state.packSchedules.filter(item => !item.alarmId)) {
+    const previous = legacySchedules.get(schedule.packId);
+    if (!previous || schedule.from > previous.from) legacySchedules.set(schedule.packId, schedule);
+  }
+  for (const [packId, previous] of legacySchedules) {
+    if (previous.from === date) continue;
+    const pack = state.packs.find(item => item.id === packId);
+    state.packSchedules.push({ packId, packName: pack?.name || previous.packName, from: date, days: [] });
   }
 }
 
-function packTakenToday(packId) {
-  const start = startOfDay();
+function matchesPackSlot(item, alarmId) {
+  return alarmId ? item.alarmId === alarmId || !item.alarmId : !item.alarmId;
+}
+
+function packTakenToday(packId, alarmId = '', now = Date.now()) {
+  const start = startOfDay(new Date(now));
   const tomorrow = new Date(start);
   tomorrow.setDate(tomorrow.getDate() + 1);
-  return state.packIntakes.find(item => item.packId === packId && item.time >= start && item.time < tomorrow.getTime());
+  return state.packIntakes.find(item => item.packId === packId && matchesPackSlot(item, alarmId)
+    && item.time >= start && item.time < tomorrow.getTime());
+}
+
+function packSkippedToday(packId, alarmId = '', date = localDate()) {
+  return state.skips.find(item => item.packId === packId && item.date === date && matchesPackSlot(item, alarmId));
+}
+
+function alarmsForPackOnDay(packId, day) {
+  return state.alarms.filter(alarm => (!packId || alarm.packId === packId) && alarm.enabled
+    && (alarm.notificationEnabled !== false || alarm.alarmClock !== false)
+    && Array.isArray(alarm.days) && alarm.days.includes(day));
+}
+
+function packSlotsTakenToday(packId, now = new Date()) {
+  const alarms = alarmsForPackOnDay(packId, now.getDay());
+  return alarms.length
+    ? alarms.every(alarm => Boolean(packTakenToday(packId, alarm.id, now.getTime())))
+    : Boolean(packTakenToday(packId, '', now.getTime()));
+}
+
+function nextAvailablePackAlarm(packId, now = new Date()) {
+  return alarmsForPackOnDay(packId, now.getDay())
+    .sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')))
+    .find(alarm => !packTakenToday(packId, alarm.id, now.getTime())) || null;
 }
 
 function latestIntakeForMedicine(medId) {
@@ -175,24 +233,37 @@ function intakeQuantity(medicine, pack = null) {
 
 function missedPacks() {
   const result = [];
-  const byPack = new Map();
+  const bySlot = new Map();
   for (const schedule of state.packSchedules) {
-    if (!byPack.has(schedule.packId)) byPack.set(schedule.packId, []);
-    byPack.get(schedule.packId).push(schedule);
+    const key = schedule.alarmId ? `alarm:${schedule.alarmId}` : `legacy:${schedule.packId}`;
+    if (!bySlot.has(key)) bySlot.set(key, []);
+    bySlot.get(key).push(schedule);
   }
-  for (const [packId, revisions] of byPack) {
+  for (const revisions of bySlot.values()) {
     revisions.sort((a, b) => a.from.localeCompare(b.from));
     const first = revisions[0].from.split('-').map(Number);
     if (first.length !== 3 || first.some(number => !Number.isInteger(number))) continue;
     for (const date = new Date(first[0], first[1] - 1, first[2]); startOfDay(date) < startOfDay(); date.setDate(date.getDate() + 1)) {
       const day = localDate(date);
       const revision = [...revisions].reverse().find(item => item.from <= day);
-      if (!revision || !revision.days.includes(date.getDay())) continue;
-      if (state.packIntakes.some(item => item.packId === packId && localDate(new Date(item.time)) === day)) continue;
-      if (state.skips.some(item => item.packId === packId && item.date === day)) continue;
-      const end = new Date(date);
-      end.setDate(end.getDate() + 1);
-      result.push({ missed: true, packName: revision.packName, time: end.getTime() - 1 });
+      if (!revision || !Array.isArray(revision.days) || !revision.days.includes(date.getDay())) continue;
+      const taken = state.packIntakes.some(item => item.packId === revision.packId
+        && matchesPackSlot(item, revision.alarmId || '')
+        && localDate(new Date(item.time)) === day);
+      if (taken || state.skips.some(item => item.packId === revision.packId && item.date === day
+          && matchesPackSlot(item, revision.alarmId || ''))) continue;
+      const missedAt = new Date(date);
+      if (revision.time && /^([01]\d|2[0-3]):[0-5]\d$/.test(revision.time)) {
+        const [hour, minute] = revision.time.split(':').map(Number);
+        missedAt.setHours(hour, minute, 0, 0);
+      } else {
+        missedAt.setDate(missedAt.getDate() + 1);
+        missedAt.setMilliseconds(missedAt.getMilliseconds() - 1);
+      }
+      result.push({
+        missed: true, packName: revision.packName, alarmId: revision.alarmId || '',
+        alarmTime: revision.alarmId ? revision.time || '' : '', time: missedAt.getTime()
+      });
     }
   }
   return result;
@@ -225,7 +296,7 @@ function todayEvents() {
   return state.events.filter(event => event.time >= start).sort((a, b) => b.time - a.time);
 }
 
-function changeSkip(action, id) {
+function changeSkip(action, id, alarmId = '') {
   const date = localDate();
   const existing = state.skips.find(item => item.date === date && item.id === id);
   let next;
@@ -235,12 +306,20 @@ function changeSkip(action, id) {
   } else {
     const pack = action === 'skip-pack' ? state.packs.find(item => item.id === id && item.medIds.length) : null;
     const med = action === 'skip-med' ? state.medicines.find(item => item.id === id && !item.archived && item.type === 'regular' && !state.packs.some(group => group.medIds.includes(id))) : null;
-    if ((!pack && !med) || (pack && packTakenToday(id)) || (med && todayEvents().some(event => event.medId === id && event.time <= Date.now())) ||
-        state.skips.some(item => item.date === date && (pack ? item.packId === id : item.medId === id))) return showToast('אין מנה זמינה לסימון דילוג.');
-    const name = (pack || med).name;
+    const alarm = pack && alarmId ? state.alarms.find(item => item.id === alarmId && item.packId === id) : null;
+    const duplicateSkip = state.skips.some(item => item.date === date && (pack
+      ? item.packId === id && matchesPackSlot(item, alarmId)
+      : item.medId === id));
+    if ((!pack && !med) || (alarmId && !alarm) || (pack && packTakenToday(id, alarmId))
+        || (med && todayEvents().some(event => event.medId === id && event.time <= Date.now()))
+        || duplicateSkip) return showToast('אין מנה זמינה לסימון דילוג.');
+    const name = pack ? `${pack.name}${alarm ? ` · ${alarm.time}` : ''}` : med.name;
     if (!confirm(`האם באמת התכוונת לדלג היום על „${name}”? לא תירשם נטילה והמלאי לא ישתנה.`)) return;
     if (date !== localDate()) return showToast('היום התחלף. יש לבחור שוב את המנה.');
-    next = [...state.skips, { id: crypto.randomUUID(), date, time: Date.now(), name, ...(pack ? { packId: id } : { medId: id }) }];
+    next = [...state.skips, {
+      id: crypto.randomUUID(), date, time: Date.now(), name,
+      ...(pack ? { packId: id, ...(alarm ? { alarmId, alarmTime: alarm.time } : {}) } : { medId: id })
+    }];
   }
   const original = state;
   const previous = state.skips;
@@ -252,16 +331,26 @@ function changeSkip(action, id) {
 function requiredProgress(day = new Date(), end = Date.now() + 1) {
   const groupedIds = new Set(state.packs.flatMap(pack => pack.medIds));
   const date = localDate(day);
-  const scheduledPacks = date === localDate()
-    ? new Set(state.alarms.filter(alarm => alarm.enabled && Array.isArray(alarm.days) && alarm.days.includes(day.getDay())).map(alarm => alarm.packId))
-    : new Set(state.packs.filter(pack => {
-      const revision = state.packSchedules.filter(item => item.packId === pack.id && item.from <= date)
-        .sort((a, b) => b.from.localeCompare(a.from))[0];
-      return revision?.days.includes(day.getDay());
-    }).map(pack => pack.id));
+  let scheduledPacks;
+  if (date === localDate()) {
+    scheduledPacks = alarmsForPackOnDay('', day.getDay()).map(alarm => ({ packId: alarm.packId, alarmId: alarm.id }));
+  } else {
+    const latestBySlot = new Map();
+    for (const schedule of state.packSchedules.filter(item => item.from <= date)) {
+      const key = schedule.alarmId ? `alarm:${schedule.alarmId}` : `legacy:${schedule.packId}`;
+      const previous = latestBySlot.get(key);
+      if (!previous || schedule.from > previous.from) latestBySlot.set(key, schedule);
+    }
+    scheduledPacks = [...latestBySlot.values()]
+      .filter(schedule => Array.isArray(schedule.days) && schedule.days.includes(day.getDay()))
+      .map(schedule => ({ packId: schedule.packId, alarmId: schedule.alarmId || '' }));
+  }
   const regularIds = new Set(state.medicines.filter(med => !med.archived && med.type === 'regular').map(med => med.id));
-  const slots = state.packs.filter(pack => scheduledPacks.has(pack.id))
-    .flatMap(pack => [...new Set(pack.medIds)].filter(id => regularIds.has(id)).map(medId => ({ medId, packId: pack.id, taken: false })));
+  const slots = scheduledPacks.flatMap(scheduled => {
+    const pack = state.packs.find(item => item.id === scheduled.packId);
+    return pack ? [...new Set(pack.medIds)].filter(id => regularIds.has(id))
+      .map(medId => ({ medId, packId: pack.id, alarmId: scheduled.alarmId, taken: false })) : [];
+  });
   for (const medId of regularIds) {
     if (!groupedIds.has(medId)) slots.push({ medId, packId: '', taken: false });
   }
@@ -269,7 +358,8 @@ function requiredProgress(day = new Date(), end = Date.now() + 1) {
   const events = state.events.filter(event => event.time >= start && event.time < end);
   const counted = new Set();
   for (const event of events.filter(item => item.packId)) {
-    const slot = slots.find(item => !item.taken && item.medId === event.medId && item.packId === event.packId);
+    const slot = slots.find(item => !item.taken && item.medId === event.medId && item.packId === event.packId
+      && (!event.alarmId || !item.alarmId || item.alarmId === event.alarmId));
     if (slot) { slot.taken = true; counted.add(event); }
   }
   for (const event of events.filter(item => !counted.has(item))) {
@@ -376,18 +466,19 @@ function updateSourcePicker() {
   });
 }
 
-function nextPackAlarm(pack, now = new Date()) {
+function nextPackAlarm(pack, now = new Date(), alarmId = '') {
   let next = null;
-  const takenToday = packTakenToday(pack.id);
   for (const alarm of state.alarms) {
-    if (alarm.packId !== pack.id || !alarm.enabled || (alarm.notificationEnabled === false && alarm.alarmClock === false) || !Array.isArray(alarm.days)) continue;
+    if (alarm.packId !== pack.id || (alarmId && alarm.id !== alarmId) || !alarm.enabled
+        || (alarm.notificationEnabled === false && alarm.alarmClock === false) || !Array.isArray(alarm.days)) continue;
     const match = /^(\d{2}):(\d{2})$/.exec(alarm.time || '');
     if (!match) continue;
     for (let offset = 0; offset <= 7; offset++) {
       const date = new Date(now);
       date.setDate(date.getDate() + offset);
       date.setHours(Number(match[1]), Number(match[2]), 0, 0);
-      const dueToday = offset === 0 && date <= now && !takenToday;
+      if (offset === 0 && packTakenToday(pack.id, alarm.id, now.getTime())) continue;
+      const dueToday = offset === 0 && date <= now;
       if ((dueToday || date > now) && alarm.days.includes(date.getDay()) && (!next || date < next)) next = date;
     }
   }
@@ -426,23 +517,30 @@ function renderHome() {
   const groupedIds = new Set(state.packs.flatMap(pack => pack.medIds));
   const todaySkips = state.skips.filter(item => item.date === localDate());
   const activeById = new Map(active.map(medicine => [medicine.id, medicine]));
-  const packsWithMembers = state.packs.map(pack => ({
-    pack, members: pack.medIds.map(id => activeById.get(id)).filter(Boolean),
-    next: nextPackAlarm(pack), taken: packTakenToday(pack.id)
-  })).sort((a, b) => {
+  const packsWithMembers = state.packs.flatMap(pack => {
+    const members = pack.medIds.map(id => activeById.get(id)).filter(Boolean);
+    const alarms = state.alarms.filter(alarm => alarm.packId === pack.id && alarm.enabled
+      && (alarm.notificationEnabled !== false || alarm.alarmClock !== false)
+      && Array.isArray(alarm.days) && alarm.days.length);
+    const slots = alarms.length ? alarms.map(alarm => ({ alarm, alarmId: alarm.id })) : [{ alarm: null, alarmId: '' }];
+    return slots.map(({ alarm, alarmId }) => ({
+      pack, members, alarm, alarmId, next: alarm ? nextPackAlarm(pack, new Date(), alarm.id) : null,
+      taken: packTakenToday(pack.id, alarmId), skipped: packSkippedToday(pack.id, alarmId)
+    }));
+  }).sort((a, b) => {
     const timeA = a.taken || !a.members.length ? Infinity : a.next?.getTime() ?? Infinity;
     const timeB = b.taken || !b.members.length ? Infinity : b.next?.getTime() ?? Infinity;
     return timeA - timeB;
   });
   const packs = document.querySelector('#packs-list');
   packs.innerHTML = packsWithMembers.length
-    ? packsWithMembers.map(({ pack, members, next, taken }, index) => {
+    ? packsWithMembers.map(({ pack, members, alarm, alarmId, next, taken, skipped }, index) => {
       const remaining = taken ? state.events.filter(event => event.groupId === taken.groupId).length : 0;
       const status = taken ? (remaining < taken.medIds.length ? 'נלקחה חלקית היום' : 'נלקחה היום') : '';
-      const skipped = todaySkips.some(item => item.packId === pack.id);
       const due = members.length > 0 && next && next.getTime() <= Date.now() && !taken;
       const scheduleTag = members.length && next ? `<span class="tag${due ? ' due' : ''}">${due ? 'ממתינה מאז' : `◷ ${escapeHTML(DAY_NAMES[next.getDay()])}`} ${escapeHTML(formatTime(next))}</span>` : '';
-      return `<article class="pack-card${index === 0 && next && members.length && !taken ? ' next-pack' : ''}"><div class="pack-content"><div class="pack-name">${escapeHTML(pack.name)} ${scheduleTag}</div><div class="pack-details">${members.length ? `${members.length} ${members.length === 1 ? 'תרופה' : 'תרופות'}` : 'אין תרופות בחבילה'}${status ? ` · ${status}` : skipped ? ' · סומן דילוג' : ''}</div></div><div class="pack-card-actions"><button class="primary-button" type="button" data-action="take-pack" data-id="${escapeHTML(pack.id)}" ${members.length && !taken ? '' : 'disabled'}>${taken ? 'נלקחה היום' : 'לקיחת החבילה'}</button>${members.length && !taken && !skipped ? `<button class="text-button" type="button" data-action="skip-pack" data-id="${escapeHTML(pack.id)}">סימון דילוג</button>` : ''}<button class="text-button" type="button" data-action="edit-pack" data-id="${escapeHTML(pack.id)}">הגדרות חבילה</button></div></article>`;
+      const slotAttribute = alarm ? ` data-alarm-id="${escapeHTML(alarmId)}"` : '';
+      return `<article class="pack-card${index === 0 && next && members.length && !taken ? ' next-pack' : ''}"><div class="pack-content"><div class="pack-name">${escapeHTML(pack.name)}${alarm ? ` · ${escapeHTML(alarm.time || '')}` : ''} ${scheduleTag}</div><div class="pack-details">${members.length ? `${members.length} ${members.length === 1 ? 'תרופה' : 'תרופות'}` : 'אין תרופות בחבילה'}${status ? ` · ${status}` : skipped ? ' · סומן דילוג' : ''}</div></div><div class="pack-card-actions"><button class="primary-button" type="button" data-action="take-pack" data-id="${escapeHTML(pack.id)}"${slotAttribute} ${members.length && !taken ? '' : 'disabled'}>${taken ? 'נלקחה היום' : alarm ? 'לקיחת המנה' : 'לקיחת החבילה'}</button>${members.length && !taken && !skipped ? `<button class="text-button" type="button" data-action="skip-pack" data-id="${escapeHTML(pack.id)}"${slotAttribute}>סימון דילוג</button>` : ''}<button class="text-button" type="button" data-action="edit-pack" data-id="${escapeHTML(pack.id)}">הגדרות חבילה</button></div></article>`;
     }).join('')
     : `<div class="empty-state compact">עוד אין חבילות. אפשר להוסיף אחת כשרוצים.</div>`;
 
@@ -488,7 +586,9 @@ function renderHome() {
   const openGroups = new Set([...medicines.querySelectorAll('.medicine-group[open]')].map(group => group.dataset.groupId));
   const individual = active.filter(med => med.homeVisibility === 'show' || (med.homeVisibility !== 'hide' && !groupedIds.has(med.id))).map(med => medicineCard(med)).join('');
   const disclosure = (id, name, members, pack = null) => members.length ? `<details class="medicine-group" data-group-id="${escapeHTML(id)}"${openGroups.has(id) ? ' open' : ''}><summary>${escapeHTML(name)} · ${members.length} ${members.length === 1 ? 'תרופה' : 'תרופות'}</summary>${pack ? '<p class="form-hint">סימון נטילה נפרדת משתמש בכמות הרגילה של התרופה.</p>' : ''}<div class="medicine-list">${members.map(med => medicineCard(med, pack)).join('')}</div></details>` : '';
-  const groups = packsWithMembers.map(({ pack, members }) =>
+  const groups = state.packs.map(pack => ({
+    pack, members: pack.medIds.map(id => activeById.get(id)).filter(Boolean)
+  })).map(({ pack, members }) =>
     disclosure(`pack:${pack.id}`, pack.name, members.filter(med => med.homeVisibility !== 'show'), pack)).join('') +
     disclosure('hidden', 'תרופות מוסתרות', active.filter(med => med.homeVisibility === 'hide' && !groupedIds.has(med.id)));
   medicines.innerHTML = active.length
@@ -536,7 +636,7 @@ function renderLogs() {
   historyBoundary = recent.length ? Math.min(...recent.map(item => item.time + 86400000)) : Infinity;
   const visible = historyExpanded ? all : recent;
   document.querySelector('#history-list').innerHTML = visible.length
-    ? visible.map(item => item.missed ? `<article class="log-card"><div class="log-main"><div class="log-title">${escapeHTML(item.packName)}</div><div class="override-note">החבילה לא נלקחה ביום המתוכנן</div></div><div class="log-time">${formatDate(item.time)}</div></article>` : renderLogCard(item)).join('')
+    ? visible.map(item => item.missed ? `<article class="log-card"><div class="log-main"><div class="log-title">${escapeHTML(item.packName)}${item.alarmTime ? ` · ${escapeHTML(item.alarmTime)}` : ''}</div><div class="override-note">המשבצת לא נלקחה ביום המתוכנן</div></div><div class="log-time">${formatDate(item.time)}</div></article>` : renderLogCard(item)).join('')
     : `<div class="empty-state">יומן הנטילות שלך יופיע כאן.</div>`;
   document.querySelector('#load-history').hidden = historyExpanded || all.length === recent.length;
   updateLogTimers();
@@ -553,7 +653,7 @@ function renderLogCard(event) {
   const timer = event.timer === true || (event.timer === undefined && medicine && (medicine.timerEnabled === true || medicine.type === 'timer'));
   const unit = event.unit || medicine?.unit || 'unit';
   const active = timer && event.time <= Date.now() && event.time > Date.now() - 86400000;
-  return `<article class="log-card"><div class="log-main"><div class="log-title">${escapeHTML(event.medName)}</div><div class="log-detail">${escapeHTML(event.dose || '')}${event.quantity != null ? ` · ${escapeHTML(quantityText(event.quantity, unit))}` : ''}${event.packName ? ` · ${escapeHTML(event.packName)}` : ''}${event.stockChange ? ` · מלאי ${event.stockChange.source === 'bag' ? 'תיק' : 'בית'}` : ''}</div>${active ? `<div class="log-timer" data-timer-time="${Number(event.time)}"><small>זמן מאז הנטילה</small><strong dir="ltr"></strong></div>` : ''}${event.override ? '<div class="override-note">בוצע למרות אזהרת בטיחות או מלאי</div>' : ''}${event.stockChange?.shortfall ? `<div class="override-note">חסרו ${escapeHTML(quantityText(event.stockChange.shortfall, unit))} במלאי</div>` : ''}${mood ? `<div class="log-feedback">${MOODS[mood.rating - 1]} ${mood.rating}/5${mood.note ? ` · ${escapeHTML(mood.note)}` : ''}</div>` : event.feedbackDue && feedbackEligible(event) ? `<button class="text-button" type="button" data-action="feedback" data-id="${escapeHTML(event.id)}">＋ הוספת משוב</button>` : ''}${event.time >= startOfDay() && event.time <= Date.now() ? `<button class="text-button" type="button" data-action="undo-event" data-id="${escapeHTML(event.id)}">↶ ביטול נטילה</button>` : ''}</div><div class="log-time">${formatDate(event.time, { day: 'numeric', month: 'short' })}<br>${formatTime(event.time)}</div></article>`;
+  return `<article class="log-card"><div class="log-main"><div class="log-title">${escapeHTML(event.medName)}</div><div class="log-detail">${escapeHTML(event.dose || '')}${event.quantity != null ? ` · ${escapeHTML(quantityText(event.quantity, unit))}` : ''}${event.packName ? ` · ${escapeHTML(event.packName)}${event.alarmTime ? ` · ${escapeHTML(event.alarmTime)}` : ''}` : ''}${event.stockChange ? ` · מלאי ${event.stockChange.source === 'bag' ? 'תיק' : 'בית'}` : ''}</div>${active ? `<div class="log-timer" data-timer-time="${Number(event.time)}"><small>זמן מאז הנטילה</small><strong dir="ltr"></strong></div>` : ''}${event.override ? '<div class="override-note">בוצע למרות אזהרת בטיחות או מלאי</div>' : ''}${event.stockChange?.shortfall ? `<div class="override-note">חסרו ${escapeHTML(quantityText(event.stockChange.shortfall, unit))} במלאי</div>` : ''}${mood ? `<div class="log-feedback">${MOODS[mood.rating - 1]} ${mood.rating}/5${mood.note ? ` · ${escapeHTML(mood.note)}` : ''}</div>` : event.feedbackDue && feedbackEligible(event) ? `<button class="text-button" type="button" data-action="feedback" data-id="${escapeHTML(event.id)}">＋ הוספת משוב</button>` : ''}${event.time >= startOfDay() && event.time <= Date.now() ? `<button class="text-button" type="button" data-action="undo-event" data-id="${escapeHTML(event.id)}">↶ ביטול נטילה</button>` : ''}</div><div class="log-time">${formatDate(event.time, { day: 'numeric', month: 'short' })}<br>${formatTime(event.time)}</div></article>`;
 }
 
 function updateLogTimers() {
@@ -630,7 +730,7 @@ function renderSettings() {
     document.querySelector('#reminder-description').textContent = `התראות: ${permissions.notifications ? 'מאושרות' : 'לא מאושרות'} · תזמון מדויק: ${permissions.exact ? 'מאושר' : 'לא מאושר'} · מסך מלא: ${permissions.fullScreen ? 'מאושר' : 'לא מאושר'}. יש ללחוץ על הפעלת התראות כדי לאשר הרשאות חסרות.`;
     const alarmPermissions = JSON.parse(nativeApp.alarmSettingsStatus());
     document.querySelector('#dnd-status').textContent = state.settings.ignoreDnd
-      ? `עקיפת ״נא לא להפריע״ ${alarmPermissions.dnd ? 'מאושרת' : 'ממתינה להרשאת Android'}`
+      ? `עקיפת ״נא לא להפריע״ ${alarmPermissions.dnd ? 'מאושרת' : 'לא מאושרת — יש לבחור „מרווח” ברשימת הגישה המיוחדת שנפתחה'}`
       : 'עקיפת ״נא לא להפריע״ כבויה';
   } else {
     document.querySelector('#dnd-status').textContent = 'הגדרה זו נתמכת רק בגרסת Android.';
@@ -1087,15 +1187,32 @@ function packForm(pack = null) {
 function recordIntakes(medicines, packName = '', allowOverride = false, alarmId = '', packId = '', source = currentSource) {
   if (!medicines.length) { showToast('אין תרופות בחבילה.'); return; }
   if (medicines.some(med => med.archived)) { showToast('לא ניתן לרשום נטילה של תרופה בארכיון.'); return; }
-  if (packId && packTakenToday(packId)) { showToast('החבילה כבר נלקחה היום. אפשר לרשום תרופה בנפרד.'); return; }
   const pack = packId ? state.packs.find(item => item.id === packId) : null;
   if (packId && !pack) { showToast('החבילה אינה זמינה.'); return; }
+  if (alarmId && !state.alarms.some(item => item.id === alarmId && item.packId === packId)) {
+    showToast('משבצת הנטילה אינה זמינה.');
+    return;
+  }
+  if (packId && !alarmId) {
+    const nowDate = new Date();
+    const availableAlarm = nextAvailablePackAlarm(packId, nowDate);
+    if (availableAlarm) alarmId = availableAlarm.id;
+    else if (alarmsForPackOnDay(packId, nowDate.getDay()).length) {
+      showToast('כל משבצות הנטילה של החבילה כבר נרשמו היום.');
+      return;
+    }
+  }
+  const intakeAlarm = alarmId ? state.alarms.find(item => item.id === alarmId && item.packId === packId) : null;
+  if (packId && packTakenToday(packId, alarmId)) {
+    showToast(alarmId ? 'משבצת הנטילה כבר נרשמה היום.' : 'החבילה כבר נלקחה היום. אפשר לרשום תרופה בנפרד.');
+    return;
+  }
   const quantities = new Map(medicines.map(med => [med.id, intakeQuantity(med, pack)]));
   if ([...quantities.values()].some(quantity => quantity === null)) { showToast('כמות התרופה בחבילה אינה תקינה. יש לעדכן את הגדרות החבילה.'); return; }
   const now = Date.now();
   const blocked = medicines.map(med => ({ med, status: medicationStatus(med) })).filter(item => !item.status.allowed);
   for (const med of medicines) {
-    if (packId && todayEvents().some(event => event.medId === med.id)) blocked.push({ med, status: { reason: 'כבר נרשמה לתרופה נטילה היום. נטילת החבילה תוסיף מנה נוספת.' } });
+    if (packId && !alarmId && todayEvents().some(event => event.medId === med.id)) blocked.push({ med, status: { reason: 'כבר נרשמה לתרופה נטילה היום. נטילת החבילה תוסיף מנה נוספת.' } });
     const available = Inventory.total(med, source);
     const requested = quantities.get(med.id);
     if (available !== null && available < requested) blocked.push({ med, status: { reason: `ב${source === 'home' ? 'בית' : 'תיק'} זמינות ${quantityText(available, med.unit)} בלבד מתוך ${quantityText(requested, med.unit)}. רישום בכל זאת יגרע רק את המלאי הקיים.` } });
@@ -1131,14 +1248,20 @@ function recordIntakes(medicines, packName = '', allowOverride = false, alarmId 
       dose: med.dose || 'מינון לא צוין', quantity, unit: med.unit || 'unit', time: now,
       medType: med.type, category: categoryName(med),
       stockChange: adjustment.tracked ? { source, amount: adjustment.amount, shortfall: adjustment.shortfall } : null,
-      packName: packName || '', packId, feedbackDue: med.feedbackEnabled === true ? now + 45 * 60000 : null,
+      packName: packName || '', packId, alarmId: alarmId || null, alarmTime: intakeAlarm?.time || '',
+      feedbackDue: med.feedbackEnabled === true ? now + 45 * 60000 : null,
       override: wasOverride, timer: med.timerEnabled === true || med.type === 'timer', timerHours: med.timerHours ?? null
     });
   }
-  if (packId) state.packIntakes.push({ packId, packName, groupId, time: now, medIds: medicines.map(med => med.id) });
+  if (packId) state.packIntakes.push({
+    packId, packName, groupId, time: now, medIds: medicines.map(med => med.id),
+    ...(alarmId ? { alarmId, alarmTime: intakeAlarm?.time || '' } : {})
+  });
+  if (packId) state.skips = state.skips.filter(item => !(item.packId === packId
+    && item.date === localDate() && matchesPackSlot(item, alarmId)));
   for (const med of medicines) delete state.nativeSnoozes[`med:${med.id}`];
   if (alarmId) delete state.nativeSnoozes[`pack:${alarmId}`];
-  if (packId) for (const alarm of state.alarms) if (alarm.packId === packId) { delete state.nativeSnoozes[`pack:${alarm.id}`]; delete state.snoozes[`pack:${alarm.id}`]; }
+  if (alarmId) { delete state.snoozes[`pack:${alarmId}`]; }
   if (save()) {
     closeModal();
     render();
@@ -1238,9 +1361,7 @@ function deletePack(id) {
   }
   state.alarms = state.alarms.filter(item => item.packId !== id);
   state.packs = state.packs.filter(item => item.id !== id);
-  const date = localDate();
-  state.packSchedules = state.packSchedules.filter(item => item.packId !== id || item.from !== date);
-  state.packSchedules.push({ packId: id, packName: pack.name, from: date, days: [] });
+  syncPackSchedules();
   if (save()) { closeModal(); render(); showToast('החבילה נמחקה.'); }
 }
 
@@ -1315,7 +1436,8 @@ function checkReminders() {
   }
   for (const alarm of state.alarms) {
     const pack = state.packs.find(item => item.id === alarm.packId);
-    if (!pack || !pack.medIds.length || !alarm.enabled || packTakenToday(pack.id) || (alarm.notificationEnabled === false && alarm.alarmClock === false)) continue;
+    if (!pack || !pack.medIds.length || !alarm.enabled || packTakenToday(pack.id, alarm.id)
+        || (alarm.notificationEnabled === false && alarm.alarmClock === false)) continue;
     const snoozeKey = `pack:${alarm.id}`;
     const snoozeUntil = state.snoozes[snoozeKey] || 0;
     const nowDate = new Date();
@@ -1434,7 +1556,7 @@ document.addEventListener('click', event => {
         !confirm('יש שינויים שלא נשמרו בחבילה. להמשיך ולוותר עליהם?')) return;
   }
   if (action === 'add-med') medicationForm();
-  else if (['skip-med', 'skip-pack', 'undo-skip'].includes(action)) changeSkip(action, id);
+  else if (['skip-med', 'skip-pack', 'undo-skip'].includes(action)) changeSkip(action, id, target.dataset.alarmId || '');
   else if (action === 'edit-med') medicationForm(state.medicines.find(item => item.id === id));
   else if (action === 'edit-inventory') inventoryForm(state.medicines.find(item => item.id === id));
   else if (action === 'adjust-stock') {
@@ -1517,7 +1639,7 @@ document.addEventListener('click', event => {
     if (med) recordIntakes([med]);
   } else if (action === 'take-pack') {
     const pack = state.packs.find(item => item.id === id);
-    if (pack) recordIntakes(pack.medIds.map(medId => state.medicines.find(item => item.id === medId)).filter(Boolean), pack.name, false, '', pack.id);
+    if (pack) recordIntakes(pack.medIds.map(medId => state.medicines.find(item => item.id === medId)).filter(Boolean), pack.name, false, target.dataset.alarmId || '', pack.id);
   } else if (action === 'force-take') {
     const pending = pendingOverride;
     closeModal();
@@ -1679,11 +1801,11 @@ window.merhavNativeResume = function (kind, id) {
     const pack = alarm && state.packs.find(item => item.id === alarm.packId);
     if (pack) {
       closeModal();
-      showModal('תזכורת לחבילה', `<div class="form-grid"><p><strong>${escapeHTML(pack.name)}</strong></p>${packTakenToday(pack.id) ? '<p>החבילה כבר נלקחה היום.</p>' : `${sourceSelect}<div class="form-buttons"><button class="primary-button" type="button" data-action="take-alarm" data-id="${escapeHTML(alarm.id)}">לקחתי</button><button class="secondary-button" type="button" data-action="snooze-alarm" data-id="${escapeHTML(alarm.id)}">תזכורת בעוד ${Number(state.settings.snoozeMinutes) || 15} דקות</button></div>`}</div>`);
+      showModal('תזכורת לחבילה', `<div class="form-grid"><p><strong>${escapeHTML(pack.name)} · ${escapeHTML(alarm.time || '')}</strong></p>${packTakenToday(pack.id, alarm.id) ? '<p>משבצת הנטילה כבר נרשמה היום.</p>' : `${sourceSelect}<div class="form-buttons"><button class="primary-button" type="button" data-action="take-alarm" data-id="${escapeHTML(alarm.id)}">לקחתי</button><button class="secondary-button" type="button" data-action="snooze-alarm" data-id="${escapeHTML(alarm.id)}">תזכורת בעוד ${Number(state.settings.snoozeMinutes) || 15} דקות</button></div>`}</div>`);
     }
   } else if (kind === 'widget-pack' && id) {
     const pack = state.packs.find(item => item.id === id);
-    if (pack) showModal('נטילת חבילה', `<div class="form-grid"><p><strong>${escapeHTML(pack.name)}</strong></p>${packTakenToday(pack.id) ? '<p>החבילה כבר נלקחה היום.</p>' : `${sourceSelect}<button class="primary-button" type="button" data-action="take-pack" data-id="${escapeHTML(pack.id)}">לקחתי</button>`}</div>`);
+    if (pack) showModal('נטילת חבילה', `<div class="form-grid"><p><strong>${escapeHTML(pack.name)}</strong></p>${packSlotsTakenToday(pack.id) ? '<p>כל משבצות הנטילה של היום כבר נרשמו.</p>' : `${sourceSelect}<button class="primary-button" type="button" data-action="take-pack" data-id="${escapeHTML(pack.id)}">לקחתי</button>`}</div>`);
   } else if (kind === 'inventory') { showView('inventory'); }
   else if (kind === 'history') { showView('history'); }
   else if (kind === 'feedback' && id) {

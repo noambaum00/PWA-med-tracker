@@ -114,7 +114,7 @@ public abstract class Widgets extends AppWidgetProvider {
                             }
                         }
                         enabled = ids != null && ids.length() > 0
-                                && !ReminderReceiver.packTakenToday(state, itemId, System.currentTimeMillis());
+                                && !ReminderReceiver.packSlotsTakenToday(state, itemId, System.currentTimeMillis());
                         label = enabled ? "לקחת חבילה · " + item.optString("name") : "נלקחה היום · " + item.optString("name");
                     } else {
                         String category = item.optString("category", "").trim();
@@ -139,8 +139,10 @@ public abstract class Widgets extends AppWidgetProvider {
         RemoteViews view = new RemoteViews(context.getPackageName(), R.layout.widget_action);
         boolean available = item != null && (pack || !item.optBoolean("archived"));
         if (pack && available) available = hasActivePackMedicine(state, item);
-        boolean taken = available && pack && ReminderReceiver.packTakenToday(state, itemId, System.currentTimeMillis());
-        view.setTextViewText(R.id.widget_action, taken ? "נלקחה" : available ? "לקחת" : "לא זמין");
+        boolean taken = available && pack && ReminderReceiver.packSlotsTakenToday(state, itemId, System.currentTimeMillis());
+        String itemName = item == null ? "" : item.optString("name");
+        view.setTextViewText(R.id.widget_action, quickActionLabel(itemName, pack, available, taken));
+        if (pack) view.setTextViewTextSize(R.id.widget_action, android.util.TypedValue.COMPLEX_UNIT_SP, 10);
         view.setContentDescription(R.id.widget_action, available
                 ? (pack ? "לקחת חבילה " : "לקחת תרופה ") + item.optString("name")
                 : pack ? "בחירת חבילה חסרה" : "בחירת תרופה חסרה");
@@ -162,6 +164,12 @@ public abstract class Widgets extends AppWidgetProvider {
             if (medicine != null && !medicine.optBoolean("archived")) return true;
         }
         return false;
+    }
+
+    static String quickActionLabel(String name, boolean pack, boolean available, boolean taken) {
+        return pack
+                ? (taken ? "נלקחה\n" + name : available ? name + "\nלקחת" : "לא זמין\n" + name)
+                : (taken ? "נלקחה" : available ? "לקחת" : "לא זמין");
     }
 
     private static void addAction(Context context, RemoteViews parent, String text, String key, boolean red, boolean enabled) {

@@ -214,6 +214,50 @@ test('next scheduled pack surfaces an overdue alarm before later reminders', () 
   assert.equal(vm.runInContext('next.getHours()', context), 9);
 });
 
+test('each alarm for one pack has an independent intake lock and undo history', () => {
+  const context = app();
+  vm.runInContext(`
+    state.medicines = [{ id: 'm', name: 'בדיקה', type: 'regular', category: 'ק', stock: 4 }];
+    state.packs = [{ id: 'p', name: 'בוקר וערב', medIds: ['m'] }];
+    state.alarms = [
+      { id: 'morning', packId: 'p', enabled: true, days: [new Date().getDay()], time: '08:00' },
+      { id: 'evening', packId: 'p', enabled: true, days: [new Date().getDay()], time: '20:00' }
+    ];
+    recordIntakes(state.medicines, 'בוקר וערב', false, 'morning', 'p');
+    const firstIntakeRecorded = Boolean(packTakenToday('p', 'morning'));
+    const secondSlotStillOpen = !packTakenToday('p', 'evening');
+    recordIntakes(state.medicines, 'בוקר וערב', false, 'evening', 'p');
+    const secondIntakeRecorded = Boolean(packTakenToday('p', 'evening'));
+    const slotIds = state.packIntakes.map(item => item.alarmId);
+    undoEvent(state.events.find(event => event.alarmId === 'morning').id);
+  `, context);
+  assert.equal(vm.runInContext('firstIntakeRecorded', context), true);
+  assert.equal(vm.runInContext('secondSlotStillOpen', context), true);
+  assert.equal(vm.runInContext('secondIntakeRecorded', context), true);
+  assert.deepEqual(Array.from(vm.runInContext('slotIds', context)), ['morning', 'evening']);
+  assert.equal(vm.runInContext("Boolean(packTakenToday('p', 'morning'))", context), true);
+  assert.equal(vm.runInContext('state.events.length', context), 1);
+});
+
+test('skipping one pack time does not skip its other time', () => {
+  const context = app();
+  vm.runInContext(`
+    state.medicines = [{ id: 'm', name: 'בדיקה', type: 'regular' }];
+    state.packs = [{ id: 'p', name: 'בוקר וערב', medIds: ['m'] }];
+    state.alarms = [
+      { id: 'morning', packId: 'p', enabled: true, days: [new Date().getDay()], time: '08:00' },
+      { id: 'evening', packId: 'p', enabled: true, days: [new Date().getDay()], time: '20:00' }
+    ];
+    changeSkip('skip-pack', 'p', 'morning');
+    changeSkip('skip-pack', 'p', 'evening');
+    const skippedSlots = state.skips.map(item => item.alarmId);
+    changeSkip('undo-skip', state.skips.find(item => item.alarmId === 'morning').id);
+  `, context);
+  assert.deepEqual(Array.from(vm.runInContext('skippedSlots', context)), ['morning', 'evening']);
+  assert.equal(vm.runInContext("Boolean(packSkippedToday('p', 'morning'))", context), false);
+  assert.equal(vm.runInContext("Boolean(packSkippedToday('p', 'evening'))", context), true);
+});
+
 test('required progress counts scheduled pack slots and independent regular medicines without double counting', () => {
   const context = app();
   vm.runInContext(`
@@ -242,10 +286,10 @@ test('required progress counts scheduled pack slots and independent regular medi
       { id: 'future', medId: 'solo', time: Date.now() + 86400000 }
     ];
   `, context);
-  assert.equal(vm.runInContext('requiredProgress().required', context), 4);
-  assert.equal(vm.runInContext('requiredProgress().taken', context), 2);
+  assert.equal(vm.runInContext('requiredProgress().required', context), 6);
+  assert.equal(vm.runInContext('requiredProgress().taken', context), 3);
   vm.runInContext("state.events = state.events.filter(event => event.id !== 'single');", context);
-  assert.equal(vm.runInContext('requiredProgress().taken', context), 1);
+  assert.equal(vm.runInContext('requiredProgress().taken', context), 2);
 });
 
 test('web package reminder works without independent medicines and only fires once', () => {
@@ -263,6 +307,28 @@ test('web package reminder works without independent medicines and only fires on
     realCheckReminders(); realCheckReminders();
   `, context);
   assert.equal(vm.runInContext('messages', context), 1);
+});
+
+test('a taken time slot does not suppress another reminder in the same pack', () => {
+  const context = app();
+  vm.runInContext(`
+    const now = new Date();
+    const time = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+    state.medicines = [{ id: 'a', type: 'regular' }];
+    state.packs = [{ id: 'p', name: 'בדיקה', medIds: ['a'] }];
+    state.packIntakes = [{ packId: 'p', alarmId: 'morning', time: Date.now(), medIds: ['a'] }];
+    state.alarms = [
+      { id: 'morning', packId: 'p', enabled: true, days: [now.getDay()], time, notificationEnabled: true },
+      { id: 'evening', packId: 'p', enabled: true, days: [now.getDay()], time, notificationEnabled: true }
+    ];
+    let reminderBody = '';
+    showModal = (title, body) => { reminderBody = body; };
+    renderFeedbackPrompt = () => {};
+    realCheckReminders();
+  `, context);
+  assert.match(vm.runInContext('reminderBody', context), /data-id="evening"/);
+  assert.equal(vm.runInContext("Boolean(state.snoozes['pack:morning'])", context), false);
+  assert.equal(vm.runInContext("Boolean(state.snoozes['pack:evening'])", context), true);
 });
 
 test('archiving removes medicine from packs, preserves history and allows independent restoration', () => {
@@ -541,6 +607,41 @@ test('missed days use schedule history and never mark the current day', () => {
     expected.push([d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-'));
   }
   assert.deepEqual(Array.from(result), expected);
+});
+
+test('missed-pack history tracks each scheduled time independently', () => {
+  const context = app();
+  const result = vm.runInContext(`
+    const first = new Date(); first.setDate(first.getDate() - 2); first.setHours(8, 0, 0, 0);
+    const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1); yesterday.setHours(12, 0, 0, 0);
+    const start = localDate(first);
+    state.packSchedules = [
+      { packId: 'p', alarmId: 'morning', packName: 'בוקר וערב', time: '08:00', from: start, days: [0,1,2,3,4,5,6] },
+      { packId: 'p', alarmId: 'evening', packName: 'בוקר וערב', time: '20:00', from: start, days: [0,1,2,3,4,5,6] }
+    ];
+    state.packIntakes = [{ packId: 'p', alarmId: 'morning', time: first.getTime() }];
+    state.skips = [{ packId: 'p', alarmId: 'evening', date: localDate(yesterday), time: yesterday.getTime() }];
+    missedPacks().map(item => item.alarmId + ':' + localDate(new Date(item.time)));
+  `, context);
+  assert.equal(result.length, 2);
+  assert.equal(result.filter(item => item.startsWith('morning:')).length, 1);
+  assert.equal(result.filter(item => item.startsWith('evening:')).length, 1);
+});
+
+test('schedule history stores each alarm time as its own pack slot', () => {
+  const context = app();
+  vm.runInContext(`
+    const day = new Date().getDay();
+    state.packs = [{ id: 'p', name: 'בוקר וערב', medIds: ['m'] }];
+    state.alarms = [
+      { id: 'morning', packId: 'p', enabled: true, days: [day], time: '08:00' },
+      { id: 'evening', packId: 'p', enabled: true, days: [day], time: '20:00' }
+    ];
+    syncPackSchedules();
+  `, context);
+  assert.deepEqual(Array.from(vm.runInContext('state.packSchedules.map(item => item.alarmId + ":" + item.time)', context)), [
+    'morning:08:00', 'evening:20:00'
+  ]);
 });
 
 test('schedule revisions retain earlier days when a schedule changes', () => {
