@@ -37,6 +37,13 @@ test('new pack alarms default to full-screen while an explicit opt-out is preser
   assert.equal(vm.runInContext('alarmClockChecked({ alarmClock: true })', context), 'checked');
 });
 
+test('missing full-screen alarm permission is included in reminder warnings', () => {
+  const context = app();
+  assert.equal(vm.runInContext('hasMissingReminderPermission({ notifications: true, exact: true, fullScreen: false })', context), true);
+  assert.equal(vm.runInContext('hasMissingReminderPermission({ notifications: true, exact: true, fullScreen: true })', context), false);
+  assert.equal(vm.runInContext('hasMissingReminderPermission(null)', context), false);
+});
+
 test('legacy timer medicines migrate to SOS with the timer enabled', () => {
   const context = app();
   vm.runInContext(`

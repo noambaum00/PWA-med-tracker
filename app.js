@@ -504,10 +504,14 @@ function renderHome() {
   const alert = document.querySelector('#safety-notice');
   const blocks = state.medicines.filter(med => !med.archived).map(medicationStatus).filter(status => !status.allowed);
   const permissions = nativeApp ? JSON.parse(nativeApp.permissionStatus()) : null;
-  const missingPermission = permissions && (!permissions.notifications || !permissions.exact);
+  const missingPermission = hasMissingReminderPermission(permissions);
   alert.hidden = blocks.length === 0 && !missingPermission;
   alert.classList.toggle('danger', Boolean(missingPermission) || blocks.some(status => status.max && status.dailyCount >= status.max));
-  alert.textContent = missingPermission ? 'התראות או שעונים מדויקים אינם מאושרים. יש להפעיל אותם בהגדרות כדי לקבל תזכורות.' : blocks.length ? `לתשומת לבך: ${blocks[0].reason}` : '';
+  alert.textContent = missingPermission ? 'התראות, שעונים מדויקים או מסך מלא אינם מאושרים. יש להפעיל אותם בהגדרות כדי לקבל תזכורות מלאות.' : blocks.length ? `לתשומת לבך: ${blocks[0].reason}` : '';
+}
+
+function hasMissingReminderPermission(permissions) {
+  return Boolean(permissions && (!permissions.notifications || !permissions.exact || !permissions.fullScreen));
 }
 
 function renderLogs() {
