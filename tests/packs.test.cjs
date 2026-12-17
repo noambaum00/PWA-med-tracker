@@ -44,6 +44,17 @@ test('missing full-screen alarm permission is included in reminder warnings', ()
   assert.equal(vm.runInContext('hasMissingReminderPermission(null)', context), false);
 });
 
+test('reminder permissions are accessible in the default settings panel', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const appPanel = html.indexOf('<div data-settings-section="app">');
+  const medicinesPanel = html.indexOf('<div data-settings-section="medicines"');
+  assert.ok(appPanel >= 0 && medicinesPanel > appPanel);
+  const panel = html.slice(appPanel, medicinesPanel);
+  for (const action of ['notifications', 'notification-settings', 'exact-alarm-settings', 'full-screen-settings', 'open-dnd-settings']) {
+    assert.ok(panel.includes(`data-action="${action}"`), `${action} must be accessible in the default panel`);
+  }
+});
+
 test('legacy timer medicines migrate to SOS with the timer enabled', () => {
   const context = app();
   vm.runInContext(`

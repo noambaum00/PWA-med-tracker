@@ -7,7 +7,7 @@
   <meta name="description" content="מעקב אישי ופשוט אחר תרופות, זמני נטילה והרגשה. הנתונים נשמרים במכשיר בלבד.">
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=21">
+  <link rel="stylesheet" href="./style.css?v=22">
   <title>מרווח — מעקב תרופות אישי</title>
 </head>
 <body>
@@ -101,6 +101,16 @@
       </div>
       <div data-settings-section="app">
       <section class="settings-card">
+        <div class="settings-row"><div><h2>הרשאות לתזכורות והתראות</h2><p class="subtle" id="reminder-description">באתר התראות פועלות כשהאפליקציה פתוחה בלבד. בגרסת Android יש לאשר התראות ותזמון מדויק.</p></div><button class="primary-button compact" type="button" data-action="notifications">הפעלת התראות</button></div>
+        <div class="settings-actions permission-actions" id="android-permission-actions" hidden>
+          <button class="secondary-button" type="button" data-action="notification-settings">ניהול התראות</button>
+          <button class="secondary-button" type="button" data-action="exact-alarm-settings">ניהול שעונים מדויקים</button>
+          <button class="secondary-button" type="button" data-action="full-screen-settings">ניהול מסך מלא</button>
+          <button class="secondary-button" type="button" data-action="open-dnd-settings">ניהול ״נא לא להפריע״</button>
+        </div>
+        <p class="form-hint" id="android-permission-hint" hidden>אם בקשת ההרשאה אינה מופיעה, אפשר לפתוח את הגדרות Android באמצעות הכפתורים. עקיפת ״נא לא להפריע״ היא אופציונלית ומופעלת בהגדרות זמנים.</p>
+      </section>
+      <section class="settings-card">
         <h2>מראה האפליקציה</h2>
         <div class="field"><label for="appearance">מצב תצוגה</label><select id="appearance"><option value="system">לפי המכשיר</option><option value="light">בהיר</option><option value="dark">כהה</option></select></div>
         <div class="field appearance-color"><label for="accent-color">צבע נושא</label><select id="accent-color"><option value="green">ירוק מרווה</option><option value="teal">טורקיז רגוע</option><option value="blue">כחול שמיים</option><option value="indigo">אינדיגו</option><option value="purple">לבנדר</option><option value="berry">פטל</option><option value="amber">ענבר</option><option value="slate">אפור צפחה</option></select></div>
@@ -140,7 +150,7 @@
       </div>
       <div data-settings-section="timing" hidden>
       <section class="settings-card">
-        <div class="settings-row"><div><h2>תזכורות והתראות</h2><p class="subtle" id="reminder-description">באתר התראות פועלות כשהאפליקציה פתוחה בלבד. בגרסת Android יש לאשר התראות ותזמון מדויק.</p></div><button class="secondary-button" type="button" data-action="notifications">הפעלת התראות</button></div>
+        <h2>זמני תזכורות</h2>
         <div class="field snooze-setting"><label for="snooze-minutes">משך דחייה (דקות)</label><input id="snooze-minutes" type="number" min="1" max="1440" step="1" value="15"><button class="secondary-button" type="button" data-action="save-snooze">שמירה</button></div>
         <div class="field snooze-setting"><label for="timer-hours">משך התראת טיימר ברירת מחדל (שעות)</label><input id="timer-hours" type="number" min="0.5" max="168" step="0.5" value="8"><button class="secondary-button" type="button" data-action="save-timer-hours">שמירה</button><span class="form-hint">ההתראה תוסר אוטומטית בסוף הזמן או בלחיצה על ביטול. ניתן להגדיר זמן אחר לכל תרופה.</span></div>
       </section>
@@ -213,6 +223,6 @@
   <dialog id="modal" class="modal"><div id="modal-content"></div></dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="./inventory.js?v=13" defer></script>
-  <script src="./app.js?v=24" defer></script>
+  <script src="./app.js?v=25" defer></script>
 </body>
 </html>

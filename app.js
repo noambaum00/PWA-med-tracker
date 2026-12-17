@@ -725,10 +725,12 @@ function renderSettings() {
   document.querySelector('#archived-medicines').innerHTML = archived.length
     ? archived.map(med => `<div class="category-rule"><strong>${escapeHTML(med.name)}</strong><div class="settings-actions"><button class="secondary-button" type="button" data-action="restore-med" data-id="${escapeHTML(med.id)}">שחזור</button><button class="small-button danger" type="button" data-action="delete-med" data-id="${escapeHTML(med.id)}">מחיקה</button></div></div>`).join('')
     : '<div class="empty-state">אין תרופות בארכיון.</div>';
+  document.querySelector('#android-permission-actions').hidden = !nativeApp;
+  document.querySelector('#android-permission-hint').hidden = !nativeApp;
   if (nativeApp) {
     const permissions = JSON.parse(nativeApp.permissionStatus());
-    document.querySelector('#reminder-description').textContent = `התראות: ${permissions.notifications ? 'מאושרות' : 'לא מאושרות'} · תזמון מדויק: ${permissions.exact ? 'מאושר' : 'לא מאושר'} · מסך מלא: ${permissions.fullScreen ? 'מאושר' : 'לא מאושר'}. יש ללחוץ על הפעלת התראות כדי לאשר הרשאות חסרות.`;
     const alarmPermissions = JSON.parse(nativeApp.alarmSettingsStatus());
+    document.querySelector('#reminder-description').textContent = `התראות: ${permissions.notifications ? 'מאושרות' : 'לא מאושרות'} · תזמון מדויק: ${permissions.exact ? 'מאושר' : 'לא מאושר'} · מסך מלא: ${permissions.fullScreen ? 'מאושר' : 'לא מאושר'} · נא לא להפריע (אופציונלי): ${alarmPermissions.dnd ? 'מאושר' : 'לא מאושר'}. יש ללחוץ על הפעלת התראות כדי לאשר הרשאות חסרות.`;
     document.querySelector('#dnd-status').textContent = state.settings.ignoreDnd
       ? `עקיפת ״נא לא להפריע״ ${alarmPermissions.dnd ? 'מאושרת' : 'לא מאושרת — יש לבחור „מרווח” ברשימת הגישה המיוחדת שנפתחה'}`
       : 'עקיפת ״נא לא להפריע״ כבויה';
@@ -1658,6 +1660,9 @@ document.addEventListener('click', event => {
   else if (action === 'feedback') promptFeedback(id);
   else if (action === 'snooze') snooze(id);
   else if (action === 'notifications') enableNotifications();
+  else if (action === 'notification-settings' && nativeApp) nativeApp.openNotificationSettings();
+  else if (action === 'exact-alarm-settings' && nativeApp) nativeApp.openExactAlarmSettings();
+  else if (action === 'full-screen-settings' && nativeApp) nativeApp.openFullScreenSettings();
   else if (action === 'export') exportData();
   else if (action === 'import') document.querySelector('#import-file').click();
   else if (action === 'close-modal') closeModal();
@@ -1746,7 +1751,7 @@ window.merhavAlarmSoundPicked = (target, uri, cancelled) => {
   field.value = uri || 'silent';
   document.querySelector('#alarm-specific-sound-label').textContent = alarmSoundLabel(field.value);
 };
-window.merhavNativeSettingsResumed = () => renderSettings();
+window.merhavNativeSettingsResumed = () => { renderSettings(); renderHome(); };
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyAppearance);
 
 document.querySelector('#import-file').addEventListener('change', event => {

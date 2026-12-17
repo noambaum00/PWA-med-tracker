@@ -238,12 +238,7 @@ public final class MainActivity extends Activity {
         if (!notificationManager.areNotificationsEnabled()
                 || (medicationChannel != null && medicationChannel.getImportance() == NotificationManager.IMPORTANCE_NONE)
                 || (packChannel != null && packChannel.getImportance() == NotificationManager.IMPORTANCE_NONE)) {
-            try {
-                startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
-            } catch (RuntimeException error) {
-                Log.e("MerhavPermission", "Cannot open notification settings", error);
-                Toast.makeText(this, "יש לאשר התראות בהגדרות Android", Toast.LENGTH_LONG).show();
-            }
+            openNotificationSettings();
             return;
         }
         if (Build.VERSION.SDK_INT >= 31 && !ReminderScheduler.canSchedule(this)) {
@@ -266,7 +261,7 @@ public final class MainActivity extends Activity {
                 NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
                 boolean allowed = (Boolean) NotificationManager.class.getMethod("canUseFullScreenIntent").invoke(manager);
                 if (!allowed) {
-                    startActivity(new Intent("android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT", Uri.parse("package:" + getPackageName())));
+                    openFullScreenSettings();
                     return;
                 }
             } catch (ReflectiveOperationException | RuntimeException error) {
@@ -276,6 +271,38 @@ public final class MainActivity extends Activity {
             }
         }
         Toast.makeText(this, "יש לבדוק שההתראות מופעלות בהגדרות המכשיר", Toast.LENGTH_LONG).show();
+    }
+
+    void openNotificationSettings() {
+        openPermissionSettings(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()), "לא ניתן לפתוח את הגדרות ההתראות");
+    }
+
+    void openExactAlarmSettings() {
+        if (Build.VERSION.SDK_INT < 31) {
+            Toast.makeText(this, "אין צורך בהרשאת שעונים מדויקים בגרסת Android זו", Toast.LENGTH_LONG).show();
+            return;
+        }
+        openPermissionSettings(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                Uri.parse("package:" + getPackageName())), "לא ניתן לפתוח את הגדרות השעונים המדויקים");
+    }
+
+    void openFullScreenSettings() {
+        if (Build.VERSION.SDK_INT < 34) {
+            Toast.makeText(this, "אין צורך בהרשאה נפרדת למסך מלא בגרסת Android זו", Toast.LENGTH_LONG).show();
+            return;
+        }
+        openPermissionSettings(new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                Uri.parse("package:" + getPackageName())), "לא ניתן לפתוח את הגדרות המסך המלא");
+    }
+
+    private void openPermissionSettings(Intent intent, String message) {
+        try {
+            startActivity(intent);
+        } catch (RuntimeException error) {
+            Log.e("MerhavPermission", message, error);
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+        }
     }
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
@@ -358,6 +385,18 @@ public final class MainActivity extends Activity {
                     MainActivity.this.requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQUEST_NOTIFICATIONS);
                 } else requestAlarmPermissions();
             });
+        }
+
+        @JavascriptInterface public void openNotificationSettings() {
+            runOnUiThread(() -> MainActivity.this.openNotificationSettings());
+        }
+
+        @JavascriptInterface public void openExactAlarmSettings() {
+            runOnUiThread(() -> MainActivity.this.openExactAlarmSettings());
+        }
+
+        @JavascriptInterface public void openFullScreenSettings() {
+            runOnUiThread(() -> MainActivity.this.openFullScreenSettings());
         }
 
         @JavascriptInterface public String permissionStatus() {

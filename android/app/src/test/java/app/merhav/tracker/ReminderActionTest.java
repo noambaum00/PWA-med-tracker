@@ -6,12 +6,14 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.net.Uri;
+import android.provider.Settings;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.Robolectric;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import static org.junit.Assert.assertEquals;
@@ -32,6 +34,27 @@ public class ReminderActionTest {
         Store.prefs(context).edit().clear().commit();
         receiver = new ReminderReceiver();
         ReminderScheduler.channels(context);
+    }
+
+    @Test @Config(sdk = 31)
+    public void reminderPermissionSettingsOpenForThisApp() {
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).create().get();
+        activity.openNotificationSettings();
+        Intent notifications = shadowOf(activity).getNextStartedActivity();
+        assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, notifications.getAction());
+        assertEquals(activity.getPackageName(), notifications.getStringExtra(Settings.EXTRA_APP_PACKAGE));
+
+        activity.openExactAlarmSettings();
+        Intent exact = shadowOf(activity).getNextStartedActivity();
+        assertEquals(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, exact.getAction());
+        assertEquals("package:" + activity.getPackageName(), exact.getDataString());
+    }
+
+    @Test public void olderAndroidDoesNotOpenUnsupportedPermissionScreens() {
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).create().get();
+        activity.openExactAlarmSettings();
+        activity.openFullScreenSettings();
+        assertNull(shadowOf(activity).getNextStartedActivity());
     }
 
     private JSONObject state(int max) throws Exception {
