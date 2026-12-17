@@ -29,6 +29,14 @@ test('native system insets update CSS safe areas for the top bar and bottom navi
   assert.equal(vm.runInContext("document.documentElement.style.values['--native-safe-bottom']", context), '48px');
 });
 
+test('new pack alarms default to full-screen while an explicit opt-out is preserved', () => {
+  const context = app();
+  assert.equal(vm.runInContext('alarmClockChecked()', context), 'checked');
+  assert.equal(vm.runInContext('alarmClockChecked({})', context), 'checked');
+  assert.equal(vm.runInContext('alarmClockChecked({ alarmClock: false })', context), '');
+  assert.equal(vm.runInContext('alarmClockChecked({ alarmClock: true })', context), 'checked');
+});
+
 test('legacy timer medicines migrate to SOS with the timer enabled', () => {
   const context = app();
   vm.runInContext(`
