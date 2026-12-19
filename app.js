@@ -605,9 +605,14 @@ function renderHome() {
   const blocks = state.medicines.filter(med => !med.archived).map(medicationStatus).filter(status => !status.allowed);
   const permissions = nativeApp ? JSON.parse(nativeApp.permissionStatus()) : null;
   const missingPermission = hasMissingReminderPermission(permissions);
-  alert.hidden = blocks.length === 0 && !missingPermission;
-  alert.classList.toggle('danger', Boolean(missingPermission) || blocks.some(status => status.max && status.dailyCount >= status.max));
-  alert.textContent = missingPermission ? 'התראות, שעונים מדויקים או מסך מלא אינם מאושרים. יש להפעיל אותם בהגדרות כדי לקבל תזכורות מלאות.' : blocks.length ? `לתשומת לבך: ${blocks[0].reason}` : '';
+  const channelIssue = permissions?.fullScreenChannelIssues?.length > 0;
+  const notices = [];
+  if (missingPermission) notices.push('התראות, שעונים מדויקים או מסך מלא אינם מאושרים. יש להפעיל אותם בהגדרות כדי לקבל תזכורות מלאות.');
+  else if (channelIssue) notices.push('ערוץ של שעון חבילה חסום או מוגדר בעדיפות נמוכה מדי למסך מלא. אפשר לפתוח את הגדרות הערוץ דרך הגדרות ← אפליקציה.');
+  if (blocks.length) notices.push(`לתשומת לבך: ${blocks[0].reason}`);
+  alert.hidden = notices.length === 0;
+  alert.classList.toggle('danger', missingPermission || channelIssue || blocks.some(status => status.max && status.dailyCount >= status.max));
+  alert.textContent = notices.join(' ');
 }
 
 function hasMissingReminderPermission(permissions) {
@@ -717,7 +722,7 @@ function renderSettings() {
   document.querySelector('#pick-alarm-sound').disabled = !nativeApp;
   document.querySelector('#reset-alarm-sound').disabled = !nativeApp;
   document.querySelector('#reset-alarm-sound').hidden = alarmSound === 'system';
-  document.querySelector('#open-dnd-settings').disabled = !nativeApp;
+  document.querySelector('#open-dnd-settings').hidden = !nativeApp;
   document.querySelector('#alarm-audio-note').textContent = nativeApp
     ? 'Android עשוי להעדיף את הגדרות ערוץ ההתראה של המכשיר.'
     : 'בחירת צלילים, רטט וחריגה מ״נא לא להפריע״ זמינה בגרסת Android.';
@@ -725,18 +730,59 @@ function renderSettings() {
   document.querySelector('#archived-medicines').innerHTML = archived.length
     ? archived.map(med => `<div class="category-rule"><strong>${escapeHTML(med.name)}</strong><div class="settings-actions"><button class="secondary-button" type="button" data-action="restore-med" data-id="${escapeHTML(med.id)}">שחזור</button><button class="small-button danger" type="button" data-action="delete-med" data-id="${escapeHTML(med.id)}">מחיקה</button></div></div>`).join('')
     : '<div class="empty-state">אין תרופות בארכיון.</div>';
-  document.querySelector('#android-permission-actions').hidden = !nativeApp;
-  document.querySelector('#android-permission-hint').hidden = !nativeApp;
+  document.querySelector('[data-action="notifications"]').hidden = Boolean(nativeApp);
   if (nativeApp) {
-    const permissions = JSON.parse(nativeApp.permissionStatus());
-    const alarmPermissions = JSON.parse(nativeApp.alarmSettingsStatus());
-    document.querySelector('#reminder-description').textContent = `התראות: ${permissions.notifications ? 'מאושרות' : 'לא מאושרות'} · תזמון מדויק: ${permissions.exact ? 'מאושר' : 'לא מאושר'} · מסך מלא: ${permissions.fullScreen ? 'מאושר' : 'לא מאושר'} · נא לא להפריע (אופציונלי): ${alarmPermissions.dnd ? 'מאושר' : 'לא מאושר'}. יש ללחוץ על הפעלת התראות כדי לאשר הרשאות חסרות.`;
+    const permissions = androidPermissions();
+    const actions = document.querySelector('#android-permission-actions');
+    const hasPermissionActions = renderPermissionActions(actions, permissions, true);
+    actions.hidden = !hasPermissionActions;
+    document.querySelector('#android-permission-hint').hidden = !hasPermissionActions;
+    document.querySelector('#open-dnd-settings').hidden = permissions.dnd;
+    document.querySelector('#reminder-description').textContent = `התראות: ${permissions.notifications ? 'מאושרות' : 'לא מאושרות'} · תזמון מדויק: ${permissions.exact ? 'מאושר' : 'לא מאושר'} · מסך מלא: ${permissions.fullScreen ? 'מאושר' : 'לא מאושר'} · נא לא להפריע (אופציונלי): ${permissions.dnd ? 'מאושר' : 'לא מאושר'}.`;
     document.querySelector('#dnd-status').textContent = state.settings.ignoreDnd
-      ? `עקיפת ״נא לא להפריע״ ${alarmPermissions.dnd ? 'מאושרת' : 'לא מאושרת — יש לבחור „מרווח” ברשימת הגישה המיוחדת שנפתחה'}`
+      ? `עקיפת ״נא לא להפריע״ ${permissions.dnd ? 'מאושרת' : 'לא מאושרת — יש לבחור „מרווח” ברשימת הגישה המיוחדת'}`
       : 'עקיפת ״נא לא להפריע״ כבויה';
+    const setup = modal.open && document.querySelector('#first-run-permission-actions');
+    if (setup && !renderPermissionActions(setup, permissions)) setup.textContent = 'כל ההרשאות הזמינות מאושרות.';
   } else {
     document.querySelector('#dnd-status').textContent = 'הגדרה זו נתמכת רק בגרסת Android.';
   }
+}
+
+function androidPermissions() {
+  return { ...JSON.parse(nativeApp.permissionStatus()), ...JSON.parse(nativeApp.alarmSettingsStatus()) };
+}
+
+function renderPermissionActions(container, permissions, includeChannels = false) {
+  const missing = [
+    ['notifications', 'notification-settings', 'אישור התראות'],
+    ['exact', 'exact-alarm-settings', 'אישור שעונים מדויקים'],
+    ['fullScreen', 'full-screen-settings', 'אישור התראות במסך מלא'],
+    ['dnd', 'open-dnd-settings', 'אישור עקיפת ״נא לא להפריע״ (אופציונלי)']
+  ].filter(([permission]) => !permissions[permission]);
+  const actions = missing.map(([, action, label]) => `<button class="secondary-button" type="button" data-action="${action}">${label}</button>`);
+  if (includeChannels) for (const issue of permissions.fullScreenChannelIssues || []) {
+    const alarm = state.alarms.find(item => item.id === issue.id);
+    const pack = alarm && state.packs.find(item => item.id === alarm.packId);
+    if (!pack) continue;
+    const reason = issue.blocked ? 'הערוץ חסום' : 'עדיפות נמוכה מדי למסך מלא';
+    actions.push(`<button class="secondary-button" type="button" data-action="alarm-channel-settings" data-id="${escapeHTML(alarm.id)}">הגדרות ערוץ: ${escapeHTML(pack.name)} · ${escapeHTML(alarm.time)} (${reason})</button>`);
+  }
+  container.innerHTML = actions.join('');
+  return actions.length > 0;
+}
+
+function maybeShowPermissionSetup() {
+  if (modal.open || !nativeApp.claimPermissionSetup()) return;
+  const permissions = androidPermissions();
+  if (!hasMissingReminderPermission(permissions) && permissions.dnd) return;
+  showModal('הגדרת הרשאות לתזכורות', `<div class="form-grid">
+    <p>כדי לקבל תזכורות גם כשהאפליקציה סגורה, אפשר לאשר כאן את ההרשאות החסרות. עקיפת ״נא לא להפריע״ היא אופציונלית.</p>
+    <div class="settings-actions" id="first-run-permission-actions"></div>
+    <button class="primary-button" type="button" data-action="close-modal">סיום</button>
+    <p class="form-hint">אפשר לסיים ולהשלים הרשאות מאוחר יותר בהגדרות האפליקציה.</p>
+  </div>`);
+  renderPermissionActions(document.querySelector('#first-run-permission-actions'), permissions);
 }
 
 function alarmSoundLabel(sound) {
@@ -1409,10 +1455,6 @@ function snooze(medId) {
 }
 
 async function enableNotifications() {
-  if (nativeApp) {
-    nativeApp.requestPermissions();
-    return;
-  }
   if (!('Notification' in window)) {
     showToast('הדפדפן הזה לא תומך בהתראות.');
     return;
@@ -1660,9 +1702,10 @@ document.addEventListener('click', event => {
   else if (action === 'feedback') promptFeedback(id);
   else if (action === 'snooze') snooze(id);
   else if (action === 'notifications') enableNotifications();
-  else if (action === 'notification-settings' && nativeApp) nativeApp.openNotificationSettings();
+  else if (action === 'notification-settings' && nativeApp) nativeApp.requestNotificationPermission();
   else if (action === 'exact-alarm-settings' && nativeApp) nativeApp.openExactAlarmSettings();
   else if (action === 'full-screen-settings' && nativeApp) nativeApp.openFullScreenSettings();
+  else if (action === 'alarm-channel-settings' && nativeApp) nativeApp.openAlarmChannelSettings(id);
   else if (action === 'export') exportData();
   else if (action === 'import') document.querySelector('#import-file').click();
   else if (action === 'close-modal') closeModal();
@@ -1811,7 +1854,8 @@ window.merhavNativeResume = function (kind, id) {
   } else if (kind === 'widget-pack' && id) {
     const pack = state.packs.find(item => item.id === id);
     if (pack) showModal('נטילת חבילה', `<div class="form-grid"><p><strong>${escapeHTML(pack.name)}</strong></p>${packSlotsTakenToday(pack.id) ? '<p>כל משבצות הנטילה של היום כבר נרשמו.</p>' : `${sourceSelect}<button class="primary-button" type="button" data-action="take-pack" data-id="${escapeHTML(pack.id)}">לקחתי</button>`}</div>`);
-  } else if (kind === 'inventory') { showView('inventory'); }
+  } else if (!kind) { maybeShowPermissionSetup(); }
+  else if (kind === 'inventory') { showView('inventory'); }
   else if (kind === 'history') { showView('history'); }
   else if (kind === 'feedback' && id) {
     const event = state.events.find(item => item.id === id);

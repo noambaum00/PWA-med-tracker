@@ -102,13 +102,8 @@
       <div data-settings-section="app">
       <section class="settings-card">
         <div class="settings-row"><div><h2>הרשאות לתזכורות והתראות</h2><p class="subtle" id="reminder-description">באתר התראות פועלות כשהאפליקציה פתוחה בלבד. בגרסת Android יש לאשר התראות ותזמון מדויק.</p></div><button class="primary-button compact" type="button" data-action="notifications">הפעלת התראות</button></div>
-        <div class="settings-actions permission-actions" id="android-permission-actions" hidden>
-          <button class="secondary-button" type="button" data-action="notification-settings">ניהול התראות</button>
-          <button class="secondary-button" type="button" data-action="exact-alarm-settings">ניהול שעונים מדויקים</button>
-          <button class="secondary-button" type="button" data-action="full-screen-settings">ניהול מסך מלא</button>
-          <button class="secondary-button" type="button" data-action="open-dnd-settings">ניהול ״נא לא להפריע״</button>
-        </div>
-        <p class="form-hint" id="android-permission-hint" hidden>אם בקשת ההרשאה אינה מופיעה, אפשר לפתוח את הגדרות Android באמצעות הכפתורים. עקיפת ״נא לא להפריע״ היא אופציונלית ומופעלת בהגדרות זמנים.</p>
+        <div class="settings-actions permission-actions" id="android-permission-actions" hidden></div>
+        <p class="form-hint" id="android-permission-hint" hidden>למסך מלא יש לאפשר התראות בערוץ השעון ולבחור בעדיפות גבוהה (למשל ״הצגה על המסך״, אם האפשרות קיימת). עקיפת ״נא לא להפריע״ היא אופציונלית ומופעלת בהגדרות זמנים.</p>
       </section>
       <section class="settings-card">
         <h2>מראה האפליקציה</h2>
@@ -223,6 +218,6 @@
   <dialog id="modal" class="modal"><div id="modal-content"></div></dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="./inventory.js?v=13" defer></script>
-  <script src="./app.js?v=25" defer></script>
+  <script src="./app.js?v=27" defer></script>
 </body>
 </html>

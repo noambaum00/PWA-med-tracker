@@ -5,9 +5,9 @@ const vm = require('node:vm');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-function app() {
+function app(native) {
   const context = vm.createContext({
-    window: {}, crypto, structuredClone, console, Date, Intl, setTimeout, clearTimeout, confirm: () => true,
+    window: native ? { MerhavAndroid: native } : {}, crypto, structuredClone, console, Date, Intl, setTimeout, clearTimeout, confirm: () => true,
     localStorage: { getItem: () => null, setItem: () => {} },
     document: {
       documentElement: { style: { values: {}, setProperty(name, value) { this.values[name] = value; } } },
@@ -44,15 +44,58 @@ test('missing full-screen alarm permission is included in reminder warnings', ()
   assert.equal(vm.runInContext('hasMissingReminderPermission(null)', context), false);
 });
 
-test('reminder permissions are accessible in the default settings panel', () => {
+test('default settings panel has a place for missing Android permissions and browser notifications', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
   const appPanel = html.indexOf('<div data-settings-section="app">');
   const medicinesPanel = html.indexOf('<div data-settings-section="medicines"');
   assert.ok(appPanel >= 0 && medicinesPanel > appPanel);
   const panel = html.slice(appPanel, medicinesPanel);
-  for (const action of ['notifications', 'notification-settings', 'exact-alarm-settings', 'full-screen-settings', 'open-dnd-settings']) {
-    assert.ok(panel.includes(`data-action="${action}"`), `${action} must be accessible in the default panel`);
-  }
+  assert.ok(panel.includes('id="android-permission-actions"'));
+  assert.ok(panel.includes('data-action="notifications"'));
+});
+
+test('permission setup presents all missing permissions once and removes approved actions', () => {
+  const permissions = { notifications: false, exact: false, fullScreen: false, dnd: false };
+  let shown = false;
+  const context = app({
+    loadState: () => '{"revision":0,"state":{}}',
+    permissionStatus: () => JSON.stringify(permissions),
+    alarmSettingsStatus: () => JSON.stringify({ dnd: permissions.dnd }),
+    claimPermissionSetup: () => { if (shown) return false; shown = true; return true; }
+  });
+  const actions = {};
+  context.document.querySelector = () => actions;
+  vm.runInContext('showModal = () => { modal.open = true; };', context);
+  vm.runInContext('maybeShowPermissionSetup()', context);
+  assert.equal(vm.runInContext('modal.open', context), true);
+  const actionNames = () => Array.from(actions.innerHTML.matchAll(/data-action="([^"]+)"/g), match => match[1]);
+  assert.deepEqual(actionNames(), ['notification-settings', 'exact-alarm-settings', 'full-screen-settings', 'open-dnd-settings']);
+  permissions.notifications = true;
+  permissions.dnd = true;
+  vm.runInContext('renderPermissionActions(document.querySelector("#android-permission-actions"), androidPermissions())', context);
+  assert.deepEqual(actionNames(), ['exact-alarm-settings', 'full-screen-settings']);
+  permissions.exact = true;
+  permissions.fullScreen = true;
+  vm.runInContext('renderPermissionActions(document.querySelector("#android-permission-actions"), androidPermissions())', context);
+  assert.deepEqual(actionNames(), []);
+  vm.runInContext('modal.open = false; maybeShowPermissionSetup()', context);
+  assert.equal(vm.runInContext('modal.open', context), false);
+});
+
+test('app settings offer the affected alarm channels even with all permissions granted', () => {
+  const context = app();
+  vm.runInContext(`
+    state.packs = [{ id: 'p', name: 'Morning & evening' }];
+    state.alarms = [{ id: 'a', packId: 'p', time: '08:00' }, { id: 'b', packId: 'p', time: '20:00' }];
+    const actions = {};
+    const permissions = { notifications: true, exact: true, fullScreen: true, dnd: true,
+      fullScreenChannelIssues: [{ id: 'a', blocked: true }, { id: 'b', blocked: false }] };
+  `, context);
+  assert.equal(vm.runInContext('renderPermissionActions(actions, permissions, true)', context), true);
+  const html = vm.runInContext('actions.innerHTML', context);
+  assert.match(html, /data-action="alarm-channel-settings" data-id="a">[^<]*Morning &amp; evening · 08:00/);
+  assert.match(html, /data-action="alarm-channel-settings" data-id="b">[^<]*20:00/);
+  assert.equal(vm.runInContext('permissions.fullScreenChannelIssues = []; renderPermissionActions(actions, permissions, true)', context), false);
 });
 
 test('legacy timer medicines migrate to SOS with the timer enabled', () => {

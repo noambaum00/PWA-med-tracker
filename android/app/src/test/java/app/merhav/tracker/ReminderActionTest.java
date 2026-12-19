@@ -72,6 +72,31 @@ public class ReminderActionTest {
         return new JSONObject(Store.prefs(context).getString("notificationTokens", "{}")).getString("med:a");
     }
 
+    @Test public void fullScreenAlarmReportsItsOwnBlockedAndLoweredChannels() throws Exception {
+        JSONObject state = state(0);
+        state.getJSONArray("packs").put(new JSONObject().put("id", "p").put("medIds", new JSONArray().put("a")));
+        for (String id : new String[]{"blocked", "low", "high", "regular"}) {
+            state.getJSONArray("alarms").put(new JSONObject().put("id", id).put("packId", "p")
+                    .put("enabled", true).put("days", new JSONArray().put(0)).put("alarmClock", !"regular".equals(id)));
+        }
+        NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        String blocked = ReminderScheduler.channelFor(context, state, "pack:blocked");
+        String low = ReminderScheduler.channelFor(context, state, "pack:low");
+        String regular = ReminderScheduler.channelFor(context, state, "pack:regular");
+        for (String id : new String[]{blocked, low, regular}) {
+            manager.createNotificationChannel(new NotificationChannel(id, "Test",
+                    id.equals(blocked) ? NotificationManager.IMPORTANCE_NONE : NotificationManager.IMPORTANCE_DEFAULT));
+        }
+        JSONArray issues = ReminderScheduler.fullScreenChannelIssues(context, state);
+        assertEquals(2, issues.length());
+        assertEquals("blocked", issues.getJSONObject(0).getString("id"));
+        assertTrue(issues.getJSONObject(0).getBoolean("blocked"));
+        assertFalse(ReminderScheduler.canNotify(context, "pack:blocked", state));
+        assertEquals("low", issues.getJSONObject(1).getString("id"));
+        assertFalse(issues.getJSONObject(1).getBoolean("blocked"));
+        assertTrue(ReminderScheduler.canNotify(context, "pack:low", state));
+    }
+
     private void action(String action, String token) {
         receiver.onReceive(context, new Intent(context, ReminderReceiver.class).setAction(action)
                 .putExtra("key", "med:a").putExtra("token", token));
@@ -273,6 +298,11 @@ public class ReminderActionTest {
     @Test public void quickPackWidgetDisplaysThePackageName() throws Exception {
         assertEquals("בוקר וערב\nלקחת", Widgets.quickActionLabel("בוקר וערב", true, true, false));
         assertEquals("נלקחה\nבוקר וערב", Widgets.quickActionLabel("בוקר וערב", true, true, true));
+    }
+
+    @Test public void quickMedicineWidgetDisplaysTheAvailableMedicineName() {
+        assertEquals("תרופת בוקר\nלקחת", Widgets.quickActionLabel("תרופת בוקר", false, true, false));
+        assertEquals("לא זמין", Widgets.quickActionLabel("תרופת בוקר", false, false, false));
     }
 
     @Test public void widgetsShowOnlyLatestActiveTimerPerCategory() throws Exception {

@@ -407,6 +407,31 @@ final class ReminderScheduler {
         return alarm.optBoolean("notificationEnabled", true) || alarm.optBoolean("alarmClock", true);
     }
 
+    static boolean isActiveFullScreenAlarm(JSONObject state, JSONObject alarm) {
+        if (alarm == null || !alarm.optBoolean("enabled") || !alarm.optBoolean("alarmClock", true)) return false;
+        JSONArray days = alarm.optJSONArray("days");
+        return days != null && days.length() > 0
+                && !ReminderReceiver.medicines(state, "pack:" + alarm.optString("id")).isEmpty();
+    }
+
+    static JSONArray fullScreenChannelIssues(Context context, JSONObject state) throws JSONException {
+        NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        JSONArray issues = new JSONArray();
+        JSONArray alarms = state.optJSONArray("alarms");
+        if (alarms == null) return issues;
+        for (int i = 0; i < alarms.length(); i++) {
+            JSONObject alarm = alarms.optJSONObject(i);
+            if (!isActiveFullScreenAlarm(state, alarm)) continue;
+            String id = alarm.optString("id");
+            NotificationChannel channel = manager.getNotificationChannel(channelFor(context, state, "pack:" + id));
+            if (channel != null && channel.getImportance() < NotificationManager.IMPORTANCE_HIGH) {
+                issues.put(new JSONObject().put("id", id)
+                        .put("blocked", channel.getImportance() == NotificationManager.IMPORTANCE_NONE));
+            }
+        }
+        return issues;
+    }
+
     static void notifyStock(Context context, JSONObject medicine, String source) throws JSONException {
         String key = "stock:" + source + ":" + medicine.optString("id");
         String label = "home".equals(source) ? "בבית" : "בתיק";

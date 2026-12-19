@@ -142,7 +142,7 @@ public abstract class Widgets extends AppWidgetProvider {
         boolean taken = available && pack && ReminderReceiver.packSlotsTakenToday(state, itemId, System.currentTimeMillis());
         String itemName = item == null ? "" : item.optString("name");
         view.setTextViewText(R.id.widget_action, quickActionLabel(itemName, pack, available, taken));
-        if (pack) view.setTextViewTextSize(R.id.widget_action, android.util.TypedValue.COMPLEX_UNIT_SP, 10);
+        if (pack || available) view.setTextViewTextSize(R.id.widget_action, android.util.TypedValue.COMPLEX_UNIT_SP, 10);
         view.setContentDescription(R.id.widget_action, available
                 ? (pack ? "לקחת חבילה " : "לקחת תרופה ") + item.optString("name")
                 : pack ? "בחירת חבילה חסרה" : "בחירת תרופה חסרה");
@@ -167,9 +167,9 @@ public abstract class Widgets extends AppWidgetProvider {
     }
 
     static String quickActionLabel(String name, boolean pack, boolean available, boolean taken) {
-        return pack
-                ? (taken ? "נלקחה\n" + name : available ? name + "\nלקחת" : "לא זמין\n" + name)
-                : (taken ? "נלקחה" : available ? "לקחת" : "לא זמין");
+        if (taken) return pack ? "נלקחה\n" + name : "נלקחה";
+        if (available) return name + "\nלקחת";
+        return pack ? "לא זמין\n" + name : "לא זמין";
     }
 
     private static void addAction(Context context, RemoteViews parent, String text, String key, boolean red, boolean enabled) {
